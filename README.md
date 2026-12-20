@@ -8,6 +8,7 @@ Shopstack is a declarative, reproducible infrastructure and application deployme
 - [Requirements specification](SPECIFICATION.md) — functional and non-functional requirements.
 - [Implementation plan](IMPLEMENTATION_PLAN.md) — phased delivery roadmap.
 - [Configuration guide](CONFIGURATION.md) - schemas, precedence, examples and secret-file rules.
+- [Versioning and locks](VERSIONING.md) - compatibility metadata, version policies, lock schema and restore mode.
 - [Architecture decisions](DECISIONS.md) — decisions and rationale.
 - [Operations guide](OPERATIONS.md) — deployment, backup, restoration and maintenance.
 - [Contributing guide](CONTRIBUTING.md) - Docker-only development workflow, supported Python policy and quality gates.

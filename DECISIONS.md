@@ -83,3 +83,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Store non-secret desired configuration in TOML with explicit `schema_version` values. Resolve in the deterministic order of built-in defaults, global defaults, organisation defaults and project settings, with recursive mapping merge and replacement of lists/scalars. Keep secrets in a separate project `secrets.env` file with restrictive permissions and never include secret values in diagnostics or output.
 
 **Rationale:** Standard-library TOML parsing avoids parser ambiguity, strict schemas catch unknown or mistyped fields, and a fixed layer order makes shared defaults predictable without allowing generated state or secrets to mix into desired configuration.
+
+## ADR-014 - Compatibility catalog and deterministic locks
+
+**Status:** Accepted
+
+**Decision:** Ship version compatibility metadata as a validated TOML catalog packaged with Shopstack. Resolve stable versions deterministically, record exact versions and immutable image digests in sorted-key JSON lock files without timestamps, and make restore mode validate and consume an existing lock without invoking version selection. `latest-patch` preserves the existing lock's major.minor when a baseline lock is supplied and behaves as latest stable for new locks.
+
+**Rationale:** Separating compatibility metadata from configuration and generated locks keeps desired state reviewable while producing reproducible outputs. Deterministic lock serialization allows byte-level comparison, and restore-time validation rejects unavailable or incompatible recorded versions instead of silently upgrading.

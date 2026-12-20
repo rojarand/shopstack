@@ -1,0 +1,144 @@
+schema_version = 1
+
+[platforms]
+supported = ["linux/amd64", "linux/arm64"]
+compose_compatibility = ">=2.20.0"
+
+[applications.prestashop]
+[[applications.prestashop.releases]]
+version = "8.1.7"
+supported_php = ["8.2"]
+supported_database_engines = ["mariadb", "mysql"]
+supported_database_minors = { mariadb = ["11.4"], mysql = ["8.4"] }
+supported_web_servers = ["nginx"]
+
+[[applications.prestashop.releases]]
+version = "8.1.8"
+supported_php = ["8.2"]
+supported_database_engines = ["mariadb", "mysql"]
+supported_database_minors = { mariadb = ["11.4"], mysql = ["8.4"] }
+supported_web_servers = ["nginx"]
+
+[[applications.prestashop.releases]]
+version = "8.2.0"
+supported_php = ["8.2"]
+supported_database_engines = ["mariadb", "mysql"]
+supported_database_minors = { mariadb = ["11.4"], mysql = ["8.4"] }
+supported_web_servers = ["nginx"]
+
+[[applications.prestashop.releases]]
+version = "8.3.0-rc1"
+supported_php = ["8.3"]
+supported_database_engines = ["mariadb"]
+supported_database_minors = { mariadb = ["11.4"] }
+supported_web_servers = ["nginx"]
+
+[[applications.prestashop.releases]]
+version = "8.3.0"
+supported_php = ["8.3"]
+supported_database_engines = ["mariadb"]
+supported_database_minors = { mariadb = ["11.4"] }
+supported_web_servers = ["nginx"]
+
+[components.php]
+
+[[components.php.releases]]
+version = "8.2.10"
+repository = "php"
+tag = "8.2.10-fpm"
+digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[[components.php.releases]]
+version = "8.2.11"
+repository = "php"
+tag = "8.2.11-fpm"
+digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[[components.php.releases]]
+version = "8.2.12-rc1"
+repository = "php"
+tag = "8.2.12-rc1-fpm"
+digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[[components.php.releases]]
+version = "8.3.0"
+repository = "php"
+tag = "8.3.0-fpm"
+digest = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[components.mariadb]
+
+[[components.mariadb.releases]]
+version = "11.4.1"
+repository = "mariadb"
+tag = "11.4.1"
+digest = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[[components.mariadb.releases]]
+version = "11.4.2"
+repository = "mariadb"
+tag = "11.4.2"
+digest = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[[components.mariadb.releases]]
+version = "11.5.0"
+repository = "mariadb"
+tag = "11.5.0"
+digest = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[components.mysql]
+
+[[components.mysql.releases]]
+version = "8.4.1"
+repository = "mysql"
+tag = "8.4.1"
+digest = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[components.postgresql]
+
+[[components.postgresql.releases]]
+version = "16.16"
+repository = "postgres"
+tag = "16.16-bookworm"
+digest = "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[components.nginx]
+
+[[components.nginx.releases]]
+version = "1.28.0"
+repository = "nginx"
+tag = "1.28.0-bookworm"
+digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[[components.nginx.releases]]
+version = "1.29.0"
+repository = "nginx"
+tag = "1.29.0-bookworm"
+digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[components.redis]
+
+[[components.redis.releases]]
+version = "7.2.1"
+repository = "redis"
+tag = "7.2.1-bookworm"
+digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+platforms = ["linux/amd64", "linux/arm64"]
+
+[[components.redis.releases]]
+version = "7.2.2"
+repository = "redis"
+tag = "7.2.2-bookworm"
+digest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+platforms = ["linux/amd64", "linux/arm64"]
