@@ -14,6 +14,7 @@ from shopstack.versioning import (
     resolve_lock,
     serialize_lock,
     validate_lock_for_restore,
+    validate_lock_target,
     write_lock,
 )
 from tests.support import FIXTURE_CATALOG, fixture_catalog, write_config
@@ -41,6 +42,45 @@ def _make_lock(
         shopstack_version="0.1.0",
         shopstack_revision="test-revision",
     )
+
+
+def test_validate_lock_target_accepts_matching_project_and_platform(
+    tmp_path: Path,
+) -> None:
+    lock = _make_lock(tmp_path)
+
+    result = validate_lock_target(
+        lock,
+        organisation_id="org",
+        project_id="shop",
+        platform="linux/amd64",
+    )
+
+    assert result is lock
+
+
+def test_validate_lock_target_rejects_mismatched_project(tmp_path: Path) -> None:
+    lock = _make_lock(tmp_path)
+
+    with pytest.raises(LockError, match="lock belongs to project 'org/shop'"):
+        validate_lock_target(
+            lock,
+            organisation_id="org",
+            project_id="other",
+            platform="linux/amd64",
+        )
+
+
+def test_validate_lock_target_rejects_mismatched_platform(tmp_path: Path) -> None:
+    lock = _make_lock(tmp_path)
+
+    with pytest.raises(LockError, match="lock targets platform 'linux/amd64'"):
+        validate_lock_target(
+            lock,
+            organisation_id="org",
+            project_id="shop",
+            platform="linux/arm64",
+        )
 
 
 def test_lock_serialization_round_trip_and_byte_determinism(tmp_path: Path) -> None:

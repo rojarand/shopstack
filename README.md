@@ -2,6 +2,16 @@
 
 Shopstack is a declarative, reproducible infrastructure and application deployment framework. It is intended to support multiple independently configured projects, initially focusing on e-commerce applications such as PrestaShop, with room for WooCommerce, Magento and other application types.
 
+## Getting started
+
+Shopstack bootstraps its own execution environment. The host-side launcher installs Docker Engine and the Docker Compose v2 plugin when they are missing, builds the pinned runtime image, and runs the CLI inside it:
+
+```sh
+./bin/shopstack version
+```
+
+No host Python installation is required. Installing Docker requires root, so the launcher prompts for `sudo` on first use when Docker is missing.
+
 ## Documentation
 
 - [Architecture](ARCHITECTURE.md) — enduring system structure and runtime behaviour.
@@ -9,6 +19,7 @@ Shopstack is a declarative, reproducible infrastructure and application deployme
 - [Implementation plan](IMPLEMENTATION_PLAN.md) — phased delivery roadmap.
 - [Configuration guide](CONFIGURATION.md) - schemas, precedence, examples and secret-file rules.
 - [Versioning and locks](VERSIONING.md) - compatibility metadata, version policies, lock schema and restore mode.
+- [Infrastructure and planning](INFRASTRUCTURE.md) - Compose rendering, desired-vs-observed planning and apply.
 - [Architecture decisions](DECISIONS.md) — decisions and rationale.
 - [Operations guide](OPERATIONS.md) — deployment, backup, restoration and maintenance.
 - [Contributing guide](CONTRIBUTING.md) - Docker-only development workflow, supported Python policy and quality gates.
@@ -24,7 +35,8 @@ Shopstack is a declarative, reproducible infrastructure and application deployme
 6. Destructive actions require explicit safeguards and confirmation.
 7. Application integrations and infrastructure providers are modular.
 8. The Shopstack runtime itself is executed in a Docker-controlled Python environment; the host does not need Python installed.
+9. Shopstack bootstraps its own execution prerequisites: Docker Engine and Docker Compose are installed by Shopstack when missing.
 
 ## Status
 
-This documentation describes the intended initial architecture. It does not imply that the corresponding functionality has been implemented. Implementation progress belongs in `IMPLEMENTATION_PLAN.md` and release history.
+This documentation describes the intended architecture. Implementation progress belongs in `IMPLEMENTATION_PLAN.md` and release history.

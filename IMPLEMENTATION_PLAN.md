@@ -17,12 +17,13 @@ This document tracks delivery work. It is intentionally separate from `ARCHITECT
 
 - Inspect the existing repository before changing it.
 - Establish Python package layout and Docker-controlled development/runtime environment.
+- Add a host bootstrap that installs Docker Engine and Docker Compose when they are missing, so a clean host bootstraps its own execution environment.
 - Add project metadata, dependency lock strategy and supported Python version policy.
 - Add CLI skeleton and `shopstack version`.
 - Add pytest setup, formatting/linting/type-checking policy.
 - Add contributor/agent instructions and documentation structure.
 
-**Acceptance:** clean checkout can build the pinned Shopstack runtime image; CLI version command runs inside it; tests pass; no host Python required.
+**Acceptance:** a clean host can run `./bin/shopstack version`, which installs Docker Engine and Compose when missing, builds the pinned runtime image and runs the CLI inside it; tests pass; no host Python required.
 
 ## M1 — Configuration and schemas
 
@@ -131,12 +132,12 @@ Update each milestone with status, PR/commit references, test evidence, known li
 
 ### M0 - Repository foundations
 
-- **Status:** In progress - implementation complete; Docker acceptance verification pending.
+- **Status:** In progress - implementation complete; bootstrap and Docker acceptance verification pending.
 - **Commit:** `7bec7b5` (implementation).
-- **Delivered:** `src/` package layout with `shopstack` and `python -m shopstack` entry points; `shopstack version`; `pyproject.toml` metadata, Python 3.13 policy and strict tool configuration; committed `uv.lock`; pinned multi-stage `Dockerfile` (with Git and CA certificates) and `compose.yaml` development/runtime services; pytest, ruff and mypy configuration; `.gitignore` and `.dockerignore`; `CONTRIBUTING.md`, README/AGENTS links and ADR-012.
-- **Evidence:** Local verification with pinned uv 0.14.0: `uv lock --check`; `pytest` (4 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 4 files); `shopstack version` outputs `shopstack 0.1.0`.
-- **Known limitation:** The authoring environment has no Docker daemon or Docker CLI, so `docker compose build`, runtime image `shopstack version` and tests inside the dev image could not be executed here. Both required image tags were confirmed present; compose/Dockerfile acceptance checks remain to be run on a Docker-capable checkout.
-- **Follow-up:** Run `docker compose build`, `docker compose run --rm shopstack version` and `docker compose run --rm dev pytest` on a clean checkout, then mark M0 complete and record the commit reference.
+- **Delivered:** `src/` package layout with `shopstack` and `python -m shopstack` entry points; `shopstack version`; `pyproject.toml` metadata, Python 3.13 policy and strict tool configuration; committed `uv.lock`; pinned multi-stage `Dockerfile` (with Git and CA certificates) and `compose.yaml` development/runtime services; host-side bootstrap (`bin/shopstack` launcher and `scripts/install-docker.sh`) that installs Docker Engine and Compose when missing; pytest, ruff and mypy configuration; `.gitignore` and `.dockerignore`; `CONTRIBUTING.md`, README/AGENTS links and ADR-012/ADR-016.
+- **Evidence:** Local verification with pinned uv 0.14.0: `uv lock --check`; `pytest` (4 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 4 files); `shopstack version` outputs `shopstack 0.1.0`; both bootstrap scripts pass `sh -n` syntax validation.
+- **Known limitation:** The bootstrap installer could not be executed end-to-end in the authoring environment because it requires root and there is no interactive sudo. The script follows the official Docker Engine install procedure for apt/dnf distributions and is idempotent; live bootstrap acceptance remains to be run on a clean host.
+- **Follow-up:** On a clean host without Docker, run `./bin/shopstack version` (installs Docker via sudo, builds the image, runs the CLI) and `docker compose run --rm dev pytest`, then mark M0 complete and record the commit reference.
 
 ### M1 - Configuration and schemas
 
@@ -155,3 +156,11 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Evidence:** Local verification with pinned uv 0.14.0: `uv lock --check`; `pytest` (64 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 27 files); `shopstack validate examples/config`; `shopstack resolve examples/config --project example-shop` produces deterministic output; resolving then `--restore-lock` reproduces byte-identical lock; wheel build includes `shopstack/data/compatibility.toml`; tests cover prerelease exclusion, compatibility filtering, latest-patch baseline preservation, platform filtering, lock schema errors, unavailable versions and restore mode not upgrading.
 - **Known limitation:** Docker is unavailable in the authoring environment, so resolution inside the dev image has not been executed here. Application upstream checksum and customisation revision are schema fields left `null` until M5/M6 populate them; mailcow is recorded as an external provider without resolving a container image.
 - **Follow-up:** Run `docker compose run --rm dev pytest` and `docker compose run --rm dev shopstack resolve examples/config --project example-shop` on a Docker-capable checkout.
+
+### M3 - Docker Compose provider and planner
+
+- **Status:** In progress - implementation complete; Docker acceptance verification pending.
+- **Delivered:** `src/shopstack/infrastructure/` with provider-agnostic component interfaces (`DesiredService`/`DesiredStack`/`ObservedService`/`ObservedStack`); deterministic Compose rendering (`db`/`app`/`web`/`cache` with immutable image digests, named volumes for stateful services and `${SECRET}` references for secret-backed values); `x-shopstack` traceability extension and per-service `shopstack.config-digest` labels; planner classifying create/update/replace/delete/no-op/unknown with destructive-action detection; `require_approval` confirmation gate; `DockerComposeProvider` observe/apply over `docker compose`; `shopstack plan` and `shopstack apply` CLI with `--lock`, `--platform`, `--compose-file` and `--auto-approve`; `validate_lock_target`; `INFRASTRUCTURE.md` and ADR-015.
+- **Evidence:** `pytest` (94 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 37 files); deterministic render verified byte-identical on repeat; fresh observed state plans all-create and converged observed state plans all-noop; unit tests cover classification, idempotency, destructive gating, apply command mapping and provider output parsing.
+- **Known limitation:** Docker is unavailable in the authoring environment, so live `docker compose` observe/apply and in-image execution have not been run here. `app` uses the locked PHP runtime image as a placeholder until M5 produces the application artifact.
+- **Follow-up:** Run `docker compose run --rm dev pytest` and live `shopstack plan`/`shopstack apply` on a Docker-capable checkout.

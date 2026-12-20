@@ -91,3 +91,19 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Ship version compatibility metadata as a validated TOML catalog packaged with Shopstack. Resolve stable versions deterministically, record exact versions and immutable image digests in sorted-key JSON lock files without timestamps, and make restore mode validate and consume an existing lock without invoking version selection. `latest-patch` preserves the existing lock's major.minor when a baseline lock is supplied and behaves as latest stable for new locks.
 
 **Rationale:** Separating compatibility metadata from configuration and generated locks keeps desired state reviewable while producing reproducible outputs. Deterministic lock serialization allows byte-level comparison, and restore-time validation rejects unavailable or incompatible recorded versions instead of silently upgrading.
+
+## ADR-015 - Docker Compose provider and reconciliation planner
+
+**Status:** Accepted
+
+**Decision:** Represent infrastructure as provider-agnostic services (application, database, web, cache) rendered deterministically from a validated configuration and deployment lock into Docker Compose. Classify desired-vs-observed differences as create, update, replace, delete, no-op or unknown. Record a per-service configuration digest in container labels so repeated plans converge to no-op, and gate destructive actions (delete, replace) behind explicit confirmation.
+
+**Rationale:** A pure planner over normalized desired/observed state keeps idempotency testable without Docker. Container labels provide a reliable observed-configuration signal, and explicit confirmation prevents accidental destructive changes.
+
+## ADR-016 - Host bootstrap for Docker prerequisites
+
+**Status:** Accepted
+
+**Decision:** Shopstack ships a host-side POSIX shell bootstrap (`bin/shopstack` launcher and `scripts/install-docker.sh`) that detects a missing Docker Engine or Compose v2 plugin, installs them idempotently through the host package manager, builds the pinned runtime image, and then runs the CLI inside the container. The bootstrap does not require Python on the host.
+
+**Rationale:** Docker is Shopstack's execution prerequisite and is installed by Shopstack itself rather than treated as a separately provisioned dependency. A shell bootstrap resolves the ordering constraint (the containerized CLI cannot install its own host daemon) while preserving the no-host-Python rule. Installation is idempotent and requires explicit root privileges.

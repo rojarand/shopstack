@@ -51,6 +51,31 @@ def _format_lock_validation_error(source: str, error: ValidationError) -> LockEr
     return LockError(messages)
 
 
+def validate_lock_target(
+    lock: DeploymentLock,
+    *,
+    organisation_id: str,
+    project_id: str,
+    platform: str,
+) -> DeploymentLock:
+    """Validate that a lock belongs to the selected project and target platform."""
+    errors: list[str] = []
+    if (lock.project.organisation_id, lock.project.project_id) != (
+        organisation_id,
+        project_id,
+    ):
+        errors.append(
+            f"lock belongs to project '{lock.project.organisation_id}/"
+            f"{lock.project.project_id}' but configuration is for "
+            f"'{organisation_id}/{project_id}'"
+        )
+    if lock.platform != platform:
+        errors.append(f"lock targets platform '{lock.platform}' but '{platform}' was requested")
+    if errors:
+        raise LockError(errors)
+    return lock
+
+
 def load_lock(path: Path) -> DeploymentLock:
     """Load and schema-validate an existing deployment lock."""
     path = Path(path)

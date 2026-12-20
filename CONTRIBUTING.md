@@ -2,14 +2,23 @@
 
 ## Prerequisites
 
-- Docker Engine with the Docker Compose v2 plugin.
 - Git.
+- Root or `sudo` access on the host for the one-time Docker installation.
 
 A host Python installation is **not** required and must not become a runtime or development requirement. All Shopstack commands, tests, linters and type checks run in the Docker-controlled environment.
+
+Docker Engine and the Docker Compose v2 plugin are installed by Shopstack itself. The host-side launcher runs `scripts/install-docker.sh` automatically when Docker is missing, so a clean host can be bootstrapped with:
+
+```sh
+./bin/shopstack version
+```
+
+The installer is idempotent and supports Debian/Ubuntu (apt), Fedora and the RHEL family (dnf). Unsupported distributions are reported with an actionable error.
 
 ## Repository layout
 
 - `src/shopstack/` - Python package and CLI.
+- `src/shopstack/infrastructure/` - Docker Compose provider, planner and rendering.
 - `tests/` - pytest test suite.
 - `Dockerfile` - pinned Python/uv runtime and development images.
 - `compose.yaml` - Docker Compose services used for development and CI.
@@ -28,13 +37,19 @@ A host Python installation is **not** required and must not become a runtime or 
 
 ## Development commands
 
-Build the images:
+Run the runtime CLI through the host launcher (installs Docker on first use and builds the image):
+
+```sh
+./bin/shopstack version
+```
+
+Build the images directly:
 
 ```sh
 docker compose build
 ```
 
-Run the runtime CLI:
+Run the runtime CLI directly:
 
 ```sh
 docker compose run --rm shopstack version

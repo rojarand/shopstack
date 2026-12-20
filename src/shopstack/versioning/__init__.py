@@ -7,6 +7,7 @@ from shopstack.versioning.lock import (
     load_lock_for_restore,
     serialize_lock,
     validate_lock_for_restore,
+    validate_lock_target,
     write_lock,
 )
 from shopstack.versioning.models import (
@@ -34,5 +35,6 @@ __all__ = [
     "resolve_lock",
     "serialize_lock",
     "validate_lock_for_restore",
+    "validate_lock_target",
     "write_lock",
 ]

@@ -164,5 +164,5 @@ domains = ["{project_id}.example.com"]
 
     assert main(["resolve", str(tmp_path)]) == 1
     captured = capsys.readouterr()
-    assert "resolve requires exactly one project" in captured.err
+    assert "command requires exactly one project" in captured.err
     assert "one, two" in captured.err

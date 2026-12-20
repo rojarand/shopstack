@@ -1,0 +1,33 @@
+#!/bin/sh
+# Host-side Shopstack launcher.
+#
+# Installs Docker Engine and the Compose v2 plugin when they are missing, builds
+# the pinned Shopstack runtime image, then runs the CLI inside that image. This
+# is the primary way to invoke Shopstack on a host. A host Python installation
+# is not required.
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+INSTALLER="$REPO_ROOT/scripts/install-docker.sh"
+
+if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+    echo "Docker Engine or the Compose v2 plugin is missing; installing..." >&2
+    if [ "$(id -u)" -ne 0 ]; then
+        sudo "$INSTALLER"
+    else
+        "$INSTALLER"
+    fi
+fi
+
+if ! docker info >/dev/null 2>&1; then
+    echo "error: the Docker daemon is not running." >&2
+    echo "Start it with: sudo systemctl start docker" >&2
+    exit 1
+fi
+
+cd "$REPO_ROOT"
+
+docker compose build shopstack
+
+exec docker compose run --rm shopstack "$@"
