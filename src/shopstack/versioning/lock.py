@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -37,10 +38,12 @@ def serialize_lock(lock: DeploymentLock) -> str:
 
 
 def write_lock(lock: DeploymentLock, path: Path) -> None:
-    """Write a deterministic deployment lock to disk."""
+    """Write a deterministic deployment lock to disk atomically."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(serialize_lock(lock), encoding="utf-8")
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(serialize_lock(lock), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def _format_lock_validation_error(source: str, error: ValidationError) -> LockError:

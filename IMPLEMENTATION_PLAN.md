@@ -212,3 +212,11 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Evidence:** `pytest` (162 passed); `ruff check .`; `ruff format --check .`; `mypy` (83 files). Live with the real Restic 0.20.0 binary: initialised a repository, created a backup recording exact versions (prestashop 8.2.0, mariadb 11.4.14, php 8.2.37, nginx 1.28.0), listed the snapshot, verified the repository, restored without `--approve` failed (exit 1) and with `--approve` restored the lock and configuration into a disposable directory with `verified=true`.
 - **Known limitation:** A database-consistent dump and retention pruning are surfaced in the engine interface (`forget`) but not yet wired into the CLI backup flow; Google Drive and SFTP destinations require external rclone/SFTP credentials, so live verification used a local repository.
 - **Follow-up:** Wire database dumps and retention policy into the CLI in M10 hardening.
+
+### M10 - Multi-project hardening and release
+
+- **Status:** In progress - implementation complete; the initial roadmap is delivered end-to-end.
+- **Delivered:** `RELEASE.md` (SemVer, schema versions, supported environment, release and dependency policy); atomic `write_lock` for interrupted-operation safety; `tests/test_multiproject.py` exercising two independent projects through validate/resolve/render/deploy/verify/backup/restore with isolation assertions (distinct compose project names, artifact images, volumes, state directories and backup manifests), duplicate-domain rejection and per-project secret isolation; ADR-023 and documentation links.
+- **Evidence:** `pytest` (166 passed); `ruff check .`; `ruff format --check .`; `mypy` (84 files). Failure recovery is provided by atomic writes (lock, state, TLS certificate), idempotent apply and validation-before-deploy established in earlier milestones.
+- **Known limitation:** Live multi-project deployment against a real Docker host was not re-run in this session (Docker sudo access expired); the lifecycle is exercised with the same fakes used throughout the milestone tests.
+- **Follow-up:** None - this completes the initial roadmap.

@@ -157,3 +157,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Back up a project's lock, state and configuration through Restic, recording a manifest of exact component versions, lock digest and datasets. Verify the repository before restore, require explicit confirmation for the destructive restore, and restore the exact recorded snapshot without re-resolving versions.
 
 **Rationale:** A manifest with exact versions makes restores auditable and prevents silent upgrades; verification and explicit confirmation keep the destructive restore safe.
+
+## ADR-023 - Release and compatibility policy
+
+**Status:** Accepted
+
+**Decision:** Version Shopstack with Semantic Versioning, carry explicit `schema_version` values on configuration, lock, catalog and backup-manifest files, pin the supported Python, Docker and platform environment, and record image digests and a committed dependency lock for reproducibility.
+
+**Rationale:** Explicit schema versions and a pinned environment make compatibility guarantees auditable and keep restores reproducible across releases.
