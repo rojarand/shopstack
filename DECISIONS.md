@@ -131,3 +131,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Capture project customisations as deltas from a pinned upstream baseline. A development workspace holds the extracted baseline and a manifest of file digests; `shopstack changes` detects added/modified/deleted/renamed files; `shopstack capture` proposes classifications, excludes runtime/cache/upload/secret paths by default, and writes approved deltas (new files, unified patches, deletions) into a per-project customisation repository without committing.
 
 **Rationale:** Deltas keep customisation repositories small and reviewable, and never auto-committing keeps every captured change explicit and auditable.
+
+## ADR-020 - Patch reconciliation
+
+**Status:** Accepted
+
+**Decision:** Store each captured patch with metadata (source path, SHA-256 checksum, deterministic application order) and the upstream baseline version/checksum it was made against. Reconcile patches against a new baseline by applying them directly where the context still matches, falling back to a line-based three-way merge (base/ours/theirs); report conflicts explicitly and block builds on unresolved conflicts.
+
+**Rationale:** Deterministic ordering and explicit conflict reporting ensure customisations are never silently dropped or silently accepted during upstream upgrades.

@@ -5,9 +5,11 @@ from __future__ import annotations
 import difflib
 import json
 import shutil
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from shopstack.application.retrieve import sha256_file
 from shopstack.customisation.baseline import BASELINE_DIR
 from shopstack.customisation.errors import CustomisationError
 from shopstack.customisation.models import (
@@ -15,6 +17,7 @@ from shopstack.customisation.models import (
     CaptureProposal,
     ChangeKind,
     CustomisationMetadata,
+    PatchEntry,
     Rename,
 )
 
@@ -35,6 +38,21 @@ def _baseline_path(workspace: Path, path: str) -> Path:
 
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def _source_revision(customisation_dir: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(customisation_dir), "rev-parse", "HEAD"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    revision = result.stdout.strip()
+    return revision if result.returncode == 0 and revision else "unknown"
 
 
 def unified_patch(old_text: str, new_text: str, path: str) -> str:
@@ -61,7 +79,7 @@ def write_capture(
     patches_dir = customisation_dir / "patches"
 
     files: list[str] = []
-    patches: list[str] = []
+    patch_records: list[tuple[str, str]] = []
     deletions: list[str] = []
 
     for classified in proposal.included:
@@ -86,7 +104,7 @@ def write_capture(
             name = _patch_name(change.path)
             patches_dir.mkdir(parents=True, exist_ok=True)
             (patches_dir / name).write_text(patch, encoding="utf-8")
-            patches.append(name)
+            patch_records.append((change.path, name))
         elif change.kind == ChangeKind.DELETED:
             deletions.append(change.path)
 
@@ -99,12 +117,23 @@ def write_capture(
             files.append(rename.new_path)
         deletions.append(rename.old_path)
 
+    patch_entries = [
+        PatchEntry(
+            name=name,
+            path=path,
+            sha256=sha256_file(patches_dir / name),
+            order=order,
+        )
+        for order, (path, name) in enumerate(sorted(patch_records))
+    ]
+
     metadata = CustomisationMetadata(
         schema_version=1,
         baseline_version=baseline.application_version,
         baseline_sha256=baseline.upstream_sha256,
+        source_revision=_source_revision(customisation_dir),
         files=sorted(set(files)),
-        patches=sorted(set(patches)),
+        patches=patch_entries,
         deletions=sorted(set(deletions)),
         renames=renames,
     )
@@ -112,6 +141,20 @@ def write_capture(
     text = json.dumps(metadata.model_dump(mode="json"), indent=2, sort_keys=True) + "\n"
     (customisation_dir / METADATA_FILE).write_text(text, encoding="utf-8")
     return metadata
+
+
+def load_customisation_metadata(customisation_dir: Path) -> CustomisationMetadata:
+    """Load the customisation metadata from a customisation repository."""
+    path = Path(customisation_dir) / METADATA_FILE
+    if not path.exists():
+        raise CustomisationError(
+            f"customisation directory has no {METADATA_FILE}: {customisation_dir}"
+        )
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CustomisationError(f"cannot read {path}: {exc}") from exc
+    return CustomisationMetadata.model_validate(data)
 
 
 def require_capture_approval(

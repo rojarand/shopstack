@@ -68,3 +68,24 @@ By default these paths are excluded from capture because they are runtime data, 
 - `.env`, `*.env`, `.git/`
 
 Excluded changes are shown in the proposal but never written to the customisation repository.
+
+## Patch metadata and ordering
+
+`customisation.json` records each patch with its source file path, SHA-256 checksum and a deterministic application order, together with the upstream baseline version/checksum the patches were made against and the customisation source revision.
+
+## Patch reconciliation
+
+When the upstream baseline changes, `shopstack reconcile` applies each patch to the new baseline:
+
+1. if the patch context still matches, it is applied directly;
+2. otherwise a line-based three-way merge (base, ours, theirs) combines the customisation with the upstream change;
+3. overlapping changes that differ are reported as conflicts.
+
+```sh
+docker compose run --rm dev shopstack reconcile \
+  --customisation-dir customisation \
+  --old-baseline-dir old-baseline \
+  --new-baseline-dir new-baseline
+```
+
+Clean patches are merged into the new baseline. Conflicts are reported with their base/ours/theirs lines and the command exits non-zero. `shopstack build --customisation-dir` applies the customisation repository to the artifact and fails if any patch conflicts, so unresolved conflicts can never be silently dropped or accepted.

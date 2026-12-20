@@ -151,8 +151,12 @@ def test_write_capture_writes_files_patches_deletions(tmp_path: Path) -> None:
     assert "index.php" in metadata.deletions
     assert metadata.files == ["modules/mymod.php"]
     assert len(metadata.patches) == 1
-    patch_path = custom_dir / "patches" / metadata.patches[0]
+    entry = metadata.patches[0]
+    assert entry.path == "app/App.php"
+    assert entry.name.endswith(".patch")
+    patch_path = custom_dir / "patches" / entry.name
     assert "// changed" in patch_path.read_text(encoding="utf-8")
+    assert entry.sha256.startswith("sha256:")
     assert (custom_dir / "customisation.json").exists()
 
 

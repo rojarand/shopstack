@@ -47,6 +47,7 @@ def build_artifact(
     built_at: str | None = None,
     runner: Runner = _subprocess_runner,
     urlopen: UrlOpener = urllib.request.urlopen,
+    post_extract: Callable[[Path], None] | None = None,
 ) -> BuildProvenance:
     """Retrieve, verify and build an immutable application artifact image."""
     build_dir = Path(build_dir)
@@ -58,6 +59,8 @@ def build_artifact(
 
     context_dir = build_dir / "context"
     extract_distribution(archive, context_dir)
+    if post_extract is not None:
+        post_extract(context_dir)
 
     (context_dir / "Dockerfile").write_text(
         render_artifact_dockerfile(base_image), encoding="utf-8"

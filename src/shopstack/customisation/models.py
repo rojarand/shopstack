@@ -88,6 +88,17 @@ class CaptureProposal(BaseModel):
     excluded: list[ClassifiedChange] = Field(default_factory=list)
 
 
+class PatchEntry(BaseModel):
+    """Metadata for one stored patch: source path, checksum and application order."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    path: str
+    sha256: str
+    order: int
+
+
 class CustomisationMetadata(BaseModel):
     """Metadata describing a project customisation repository."""
 
@@ -96,7 +107,32 @@ class CustomisationMetadata(BaseModel):
     schema_version: Literal[1] = 1
     baseline_version: str
     baseline_sha256: str
+    source_revision: str | None = None
     files: list[str] = Field(default_factory=list)
-    patches: list[str] = Field(default_factory=list)
+    patches: list[PatchEntry] = Field(default_factory=list)
     deletions: list[str] = Field(default_factory=list)
     renames: list[Rename] = Field(default_factory=list)
+
+
+class Conflict(BaseModel):
+    """A single reconciliation conflict for one file."""
+
+    model_config = ConfigDict(frozen=True)
+
+    path: str
+    base_lines: list[str]
+    ours_lines: list[str]
+    theirs_lines: list[str]
+
+
+class ReconcileResult(BaseModel):
+    """Result of reconciling customisations against a new baseline."""
+
+    model_config = ConfigDict(frozen=True)
+
+    applied: list[str] = Field(default_factory=list)
+    conflicts: list[Conflict] = Field(default_factory=list)
+
+    @property
+    def clean(self) -> bool:
+        return not self.conflicts

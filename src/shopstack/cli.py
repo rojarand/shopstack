@@ -31,10 +31,13 @@ from shopstack.customisation import (
     ChangeReport,
     CustomisationError,
     Rename,
+    apply_customisations,
     build_baseline_manifest,
     build_proposal,
     detect_changes,
     load_baseline_manifest,
+    load_customisation_metadata,
+    reconcile_customisations,
     require_capture_approval,
     write_baseline_manifest,
     write_capture,
@@ -260,6 +263,34 @@ def build_parser() -> argparse.ArgumentParser:
         "--build-dir",
         type=Path,
         help="Build workspace directory (default: a temporary directory).",
+    )
+    build_parser.add_argument(
+        "--customisation-dir",
+        type=Path,
+        help="Apply this customisation repository to the artifact before building.",
+    )
+
+    reconcile_parser = subparsers.add_parser(
+        "reconcile",
+        help="Reconcile a customisation repository against a new upstream baseline.",
+    )
+    reconcile_parser.add_argument(
+        "--customisation-dir",
+        required=True,
+        type=Path,
+        help="Customisation repository directory.",
+    )
+    reconcile_parser.add_argument(
+        "--old-baseline-dir",
+        required=True,
+        type=Path,
+        help="Extracted baseline the customisations were made against.",
+    )
+    reconcile_parser.add_argument(
+        "--new-baseline-dir",
+        required=True,
+        type=Path,
+        help="Extracted baseline to reconcile customisations into.",
     )
 
     workspace_parser = subparsers.add_parser(
@@ -711,6 +742,7 @@ def _run_verify(args: argparse.Namespace) -> int:
 
 def _run_build(args: argparse.Namespace) -> int:
     build_dir: Path | None = None
+    old_baseline_tmp: Path | None = None
     temporary = args.build_dir is None
     try:
         loaded = _load_single(args.root, args.project_id)
@@ -735,6 +767,40 @@ def _run_build(args: argparse.Namespace) -> int:
         else:
             build_dir = Path(tempfile.mkdtemp(prefix="shopstack-build-"))
 
+        old_baseline_dir: Path | None = None
+        if args.customisation_dir is not None:
+            metadata = load_customisation_metadata(args.customisation_dir)
+            if metadata.baseline_version != application.version:
+                old_release = find_application_release(
+                    catalog.catalog, application.type, metadata.baseline_version
+                )
+                if (
+                    old_release is None
+                    or old_release.archive_url is None
+                    or old_release.archive_sha256 is None
+                ):
+                    raise BuildError(
+                        f"cannot find upstream baseline {metadata.baseline_version} "
+                        "for customisations"
+                    )
+                old_baseline_tmp = Path(tempfile.mkdtemp(prefix="shopstack-old-baseline-"))
+                archive = retrieve_archive(
+                    old_release.archive_url,
+                    old_release.archive_sha256,
+                    old_baseline_tmp / "release.zip",
+                )
+                extract_distribution(archive, old_baseline_tmp / "baseline")
+                old_baseline_dir = old_baseline_tmp / "baseline"
+
+        def post_extract(context_dir: Path) -> None:
+            if args.customisation_dir is None:
+                return
+            old_dir = old_baseline_dir if old_baseline_dir is not None else context_dir
+            result = apply_customisations(args.customisation_dir, old_dir, context_dir)
+            if result.conflicts:
+                paths = ", ".join(conflict.path for conflict in result.conflicts)
+                raise BuildError(f"customisation conflicts block the build: {paths}")
+
         provenance = build_artifact(
             application_type=application.type,
             organisation_id=configuration.organisation_id,
@@ -745,6 +811,7 @@ def _run_build(args: argparse.Namespace) -> int:
             base_image=lock.components.php.image.reference,
             shopstack_version=__version__,
             build_dir=build_dir,
+            post_extract=post_extract,
         )
         state_dir = StateStore(_state_dir(args)).save_provenance(
             configuration.organisation_id,
@@ -757,6 +824,8 @@ def _run_build(args: argparse.Namespace) -> int:
     finally:
         if temporary and build_dir is not None:
             shutil.rmtree(build_dir, ignore_errors=True)
+        if old_baseline_tmp is not None:
+            shutil.rmtree(old_baseline_tmp, ignore_errors=True)
 
     print(f"artifact: {provenance.artifact_image}")
     print(f"digest: {provenance.artifact_digest}")
@@ -915,6 +984,40 @@ def _run_capture(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_reconcile(args: argparse.Namespace) -> int:
+    try:
+        customisation_dir = Path(args.customisation_dir)
+        old_baseline_dir = Path(args.old_baseline_dir)
+        new_baseline_dir = Path(args.new_baseline_dir)
+        metadata = load_customisation_metadata(customisation_dir)
+        result = reconcile_customisations(
+            metadata,
+            customisation_dir / "patches",
+            old_baseline_dir,
+            new_baseline_dir,
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    for path in result.applied:
+        print(f"  applied  {path}")
+    for conflict in result.conflicts:
+        print(f"  conflict {conflict.path}")
+        for label, lines in (
+            ("base", conflict.base_lines),
+            ("ours", conflict.ours_lines),
+            ("theirs", conflict.theirs_lines),
+        ):
+            for line in lines:
+                print(f"      {label}: {line.rstrip()}")
+    print(
+        f"reconcile: {'clean' if result.clean else 'conflicted'} "
+        f"({len(result.applied)} applied, {len(result.conflicts)} conflicts)"
+    )
+    return 0 if result.clean else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the Shopstack CLI and return the process exit code."""
     parser = build_parser()
@@ -943,6 +1046,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_changes(args)
     if args.command == "capture":
         return _run_capture(args)
+    if args.command == "reconcile":
+        return _run_reconcile(args)
 
     parser.error(f"unknown command: {args.command}")
     return 2

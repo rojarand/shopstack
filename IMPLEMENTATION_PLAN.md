@@ -188,3 +188,11 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Evidence:** `pytest` (134 passed); `ruff check .`; `ruff format --check .`; `mypy` (63 files). Live CLI run: `changes` reported added/modified/runtime files; `capture --approve` included the new file and upstream modification, excluded `var/cache/` runtime data, wrote `files/`, `patches/` and `customisation.json`, and printed a review note without creating a Git commit.
 - **Known limitation:** Patch application and three-way upstream reconciliation (ordering, conflict detection) are deferred to M7. The development workspace is created as a directory by the Docker-based runtime; a dedicated dev-container service is not yet provided.
 - **Follow-up:** Implement patch metadata/ordering and three-way reconciliation in M7.
+
+### M7 - Patch reconciliation
+
+- **Status:** In progress - implementation complete and acceptance verified.
+- **Delivered:** `src/shopstack/customisation/reconcile.py` (unified diff application, line-based three-way merge with conflict detection, and `reconcile_customisations`/`apply_customisations`); per-patch metadata (source path, SHA-256, deterministic order) and `source_revision` recorded in `customisation.json`; `shopstack reconcile` CLI reporting applied patches and conflicts; `shopstack build --customisation-dir` applies a customisation repository to the artifact and blocks on conflicts (retrieving the recorded upstream baseline when the version changed); `CUSTOMISATION.md` reconciliation section and ADR-020.
+- **Evidence:** `pytest` (143 passed); `ruff check .`; `ruff format --check .`; `mypy` (65 files). Live CLI run: a patch merged cleanly with a non-overlapping upstream change (`1 X 3 4`) and exited 0; an overlapping upstream change reported `base: 2 / ours: X / theirs: Y` and exited 1 without silently discarding either side.
+- **Known limitation:** Three-way merge handles non-overlapping and identical changes cleanly and reports overlapping differences as conflicts; it does not attempt sub-line or intra-hunk auto-resolution.
+- **Follow-up:** None required for the milestone scope.
