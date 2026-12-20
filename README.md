@@ -4,13 +4,21 @@ Shopstack is a declarative, reproducible infrastructure and application deployme
 
 ## Getting started
 
-Shopstack bootstraps its own execution environment. The host-side launcher installs Docker Engine and the Docker Compose v2 plugin when they are missing, builds the pinned runtime image, and runs the CLI inside it:
+Shopstack bootstraps its own execution environment. The host-side launcher installs Docker Engine and the Docker Compose v2 plugin when they are missing, ensures the Docker daemon is usable, builds the pinned runtime image, and runs the CLI inside it.
+
+Provide any required secrets as environment variables (or in a project `secrets.env` file) and run the installer once:
+
+```sh
+DATABASE_PASSWORD=... ./bin/shopstack install
+```
+
+After that, run commands with:
 
 ```sh
 ./bin/shopstack version
 ```
 
-No host Python installation is required. Installing Docker requires root, so the launcher prompts for `sudo` on first use when Docker is missing.
+No host Python installation is required. Installing Docker or starting the daemon requires root, so the launcher may prompt for `sudo` once; it adds the current user to the `docker` group so later runs need no elevated access. Host environment variables for declared project secrets and known settings (`SHOPSTACK_REVISION`, `RESTIC_PASSWORD`, `RCLONE_CONFIG`, DNS credentials) are forwarded into the runtime container.
 
 ## Documentation
 

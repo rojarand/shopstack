@@ -7,13 +7,13 @@
 
 A host Python installation is **not** required and must not become a runtime or development requirement. All Shopstack commands, tests, linters and type checks run in the Docker-controlled environment.
 
-Docker Engine and the Docker Compose v2 plugin are installed by Shopstack itself. The host-side launcher runs `scripts/install-docker.sh` automatically when Docker is missing, so a clean host can be bootstrapped with:
+Docker Engine and the Docker Compose v2 plugin are installed by Shopstack itself. The host-side launcher runs `scripts/install-docker.sh` automatically when Docker is missing or the daemon is not usable, so a clean host can be bootstrapped with:
 
 ```sh
-./bin/shopstack version
+./bin/shopstack install
 ```
 
-The installer is idempotent and supports Debian/Ubuntu (apt), Fedora and the RHEL family (dnf). Unsupported distributions are reported with an actionable error.
+The installer is idempotent and supports Debian/Ubuntu (apt), Fedora and the RHEL family (dnf). Unsupported distributions are reported with an actionable error. It also adds the invoking user to the `docker` group. Provide secrets through environment variables or a project `secrets.env` file; the launcher forwards host environment variables for declared secrets and known settings.
 
 ## Repository layout
 

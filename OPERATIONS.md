@@ -4,13 +4,15 @@
 
 ## 1. Bootstrap
 
-Shopstack installs its own execution prerequisites. On a host without Docker, run the launcher once:
+Shopstack installs its own execution prerequisites. Provide required secrets as environment variables (or in project `secrets.env` files) and run the installer once:
 
 ```sh
-./bin/shopstack version
+./bin/shopstack install
 ```
 
-The launcher detects a missing Docker Engine or Compose v2 plugin, runs `scripts/install-docker.sh` (via `sudo` when not root), builds the pinned runtime image, and then executes the CLI inside it. The installer is idempotent and safe to re-run. Unsupported distributions fail with an actionable error instead of being guessed.
+The launcher detects a missing or unusable Docker Engine/Compose v2 plugin, runs `scripts/install-docker.sh` (via `sudo` when not root), starts the Docker daemon if needed, adds the current user to the `docker` group, and builds the pinned runtime image. It is idempotent and safe to re-run. Unsupported distributions fail with an actionable error instead of being guessed. Subsequent commands run through the same launcher, for example `./bin/shopstack version`.
+
+Host environment variables for declared project secrets and known settings (`SHOPSTACK_REVISION`, `RESTIC_PASSWORD`, `RCLONE_CONFIG`, DNS credentials) are forwarded into the runtime container without being printed.
 
 Do not install or rely on a host Python runtime.
 
