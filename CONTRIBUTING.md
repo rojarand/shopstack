@@ -23,6 +23,7 @@ The installer is idempotent and supports Debian/Ubuntu (apt), Fedora and the RHE
 - `src/shopstack/application/` - application retrieval, artifact build and health checks.
 - `src/shopstack/customisation/` - development workspace, change detection and capture.
 - `src/shopstack/tls/` - ACME certificate lifecycle.
+- `src/shopstack/backup/` - Restic backup and restore subsystem.
 - `tests/` - pytest test suite.
 - `Dockerfile` - pinned Python/uv runtime and development images.
 - `compose.yaml` - Docker Compose services used for development and CI.

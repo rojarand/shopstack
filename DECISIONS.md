@@ -50,11 +50,13 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Initial backup destinations are Google Drive and a remote Linux disk/host accessed securely.  
 **Rationale:** Provide an off-host cloud destination and an independently administered remote storage destination.
 
-## ADR-009 — Backup engine candidate
+## ADR-009 - Backup engine candidate
 
-**Status:** Proposed  
-**Decision:** Evaluate Restic as the common backup engine, using rclone for Google Drive and SFTP for remote Linux storage.  
-**Rationale:** One repository/verification/encryption model across destinations. Confirm operational suitability before committing implementation.
+**Status:** Accepted
+
+**Decision:** Use Restic as the common backup engine, with rclone for Google Drive and SFTP for remote Linux storage. Both binaries are pinned in the runtime image.
+
+**Rationale:** One repository/verification/encryption model across destinations; validated in M9.
 
 ## ADR-010 — Let's Encrypt lifecycle
 
@@ -147,3 +149,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Manage TLS through ACME (Let's Encrypt and compatible test servers) with pluggable HTTP-01 and DNS-01 challenge solvers behind interfaces. Persist account keys, private keys and issued certificates in the project state directory with restrictive permissions; validate a renewed certificate before deploying and reloading the proxy, and never replace a valid certificate on renewal failure.
 
 **Rationale:** A pluggable challenge model supports both challenge types and local test servers, while validation-before-deploy and restrictive storage keep renewal safe and secrets protected.
+
+## ADR-022 - Backup and restore subsystem
+
+**Status:** Accepted
+
+**Decision:** Back up a project's lock, state and configuration through Restic, recording a manifest of exact component versions, lock digest and datasets. Verify the repository before restore, require explicit confirmation for the destructive restore, and restore the exact recorded snapshot without re-resolving versions.
+
+**Rationale:** A manifest with exact versions makes restores auditable and prevents silent upgrades; verification and explicit confirmation keep the destructive restore safe.

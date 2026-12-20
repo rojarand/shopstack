@@ -20,6 +20,15 @@ from shopstack.application import (
     extract_distribution,
     retrieve_archive,
 )
+from shopstack.backup import (
+    BackupError,
+    BackupService,
+    ResticEngine,
+    RestorePlan,
+    RestoreService,
+    load_manifest,
+    serialize_manifest,
+)
 from shopstack.config import (
     ConfigurationError,
     LoadedConfiguration,
@@ -60,6 +69,7 @@ from shopstack.state import (
     StateStore,
     VerificationReport,
     compare_state,
+    lock_sha256,
     record_deployment_state,
     verify_state,
 )
@@ -92,6 +102,7 @@ _CLI_ERRORS = (
     ApplicationError,
     CustomisationError,
     TlsError,
+    BackupError,
 )
 
 
@@ -434,6 +445,50 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Renew even if the certificate is not yet due.",
             )
+
+    backup_parser = subparsers.add_parser("backup", help="Manage backups.")
+    backup_subparsers = backup_parser.add_subparsers(dest="backup_command", required=True)
+
+    init_parser = backup_subparsers.add_parser("init", help="Initialize a backup repository.")
+    init_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    init_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+
+    create_parser = backup_subparsers.add_parser("create", help="Create a backup.")
+    create_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    create_parser.add_argument("--project", dest="project_id", help="Project identifier.")
+    create_parser.add_argument(
+        "--lock", required=True, type=Path, help="Deployment lock produced by resolve."
+    )
+    create_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    create_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+    create_parser.add_argument("--state-dir", type=Path, help="State directory.")
+    create_parser.add_argument("--paths", nargs="*", type=Path, help="Additional paths to back up.")
+
+    verify_parser = backup_subparsers.add_parser("verify", help="Verify a backup repository.")
+    verify_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    verify_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+
+    snapshots_parser = backup_subparsers.add_parser("snapshots", help="List backup snapshots.")
+    snapshots_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    snapshots_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+
+    restore_parser = subparsers.add_parser("restore", help="Restore a backup.")
+    restore_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    restore_parser.add_argument("--snapshot", required=True, help="Snapshot identifier.")
+    restore_parser.add_argument(
+        "--target", required=True, type=Path, help="Restore target directory."
+    )
+    restore_parser.add_argument("--manifest", type=Path, help="Backup manifest path.")
+    restore_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+    restore_parser.add_argument(
+        "--approve", action="store_true", help="Confirm the destructive restore."
+    )
 
     return parser
 
@@ -1159,6 +1214,131 @@ def _run_tls(args: argparse.Namespace) -> int:
         return 1
 
 
+def _backup_engine(args: argparse.Namespace) -> ResticEngine:
+    return ResticEngine(args.repository, restic_bin=args.restic_bin)
+
+
+def _run_backup(args: argparse.Namespace) -> int:
+    try:
+        engine = _backup_engine(args)
+        if args.backup_command == "init":
+            engine.init()
+            print(f"initialized repository: {args.repository}")
+            return 0
+        if args.backup_command == "verify":
+            engine.check()
+            print("backup verified")
+            return 0
+        if args.backup_command == "snapshots":
+            snapshots = engine.snapshots()
+            for snapshot in snapshots:
+                print(f"  {snapshot.id}  {snapshot.time}  {snapshot.hostname}")
+            print(f"snapshots: {len(snapshots)}")
+            return 0
+
+        loaded = _load_single(args.root, args.project_id)
+        configuration = loaded.config
+        lock = load_lock(args.lock)
+        if (lock.project.organisation_id, lock.project.project_id) != (
+            configuration.organisation_id,
+            configuration.project_id,
+        ):
+            raise VersioningError("lock does not match the selected project")
+
+        project = f"{configuration.organisation_id}/{configuration.project_id}"
+        paths = [str(args.lock)]
+        state_dir = _state_dir(args) / configuration.organisation_id / configuration.project_id
+        if state_dir.exists():
+            paths.append(str(state_dir))
+        for candidate in (
+            args.root / "global.toml",
+            args.root / "organisation.toml",
+            args.root / "projects" / configuration.project_id / "project.toml",
+        ):
+            if candidate.exists():
+                paths.append(str(candidate))
+        paths.extend(str(path) for path in (args.paths or []))
+
+        components = {
+            "application": (
+                f"{lock.components.application.type} {lock.components.application.version}"
+            ),
+            "php": lock.components.php.version,
+            "database": (f"{lock.components.database.engine} {lock.components.database.version}"),
+            "web": f"{lock.components.web.server} {lock.components.web.version}",
+        }
+
+        manifest = BackupService(engine).create(
+            project=project,
+            paths=paths,
+            repository=args.repository,
+            lock_sha256=lock_sha256(lock),
+            config_revision=_detect_config_revision(args.root),
+            components=components,
+            datasets=["config", "lock", "state"],
+        )
+
+        manifest_dir = state_dir / "backup"
+        manifest_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = manifest_dir / "backup-manifest.json"
+        manifest_path.write_text(serialize_manifest(manifest), encoding="utf-8")
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    print(f"backup created: {manifest.snapshot_id}")
+    print(f"manifest recorded: {manifest_path}")
+    return 0
+
+
+def _print_restore_plan(plan: RestorePlan) -> None:
+    print("restore plan:")
+    print(f"  snapshot: {plan.snapshot_id} ({plan.snapshot_time})")
+    print(f"  project: {plan.project}")
+    print(f"  target: {plan.target}")
+    for key, value in sorted(plan.components.items()):
+        print(f"  component {key}: {value}")
+    print(f"  destructive: {'yes' if plan.destructive else 'no'}")
+
+
+def _interactive_restore_confirm() -> Callable[[RestorePlan], bool] | None:
+    if not sys.stdin.isatty():
+        return None
+
+    def confirm(plan: RestorePlan) -> bool:
+        sys.stderr.write("Restore is destructive. Proceed? [y/N] ")
+        sys.stderr.flush()
+        answer = sys.stdin.readline().strip().lower()
+        return answer in ("y", "yes")
+
+    return confirm
+
+
+def _run_restore(args: argparse.Namespace) -> int:
+    try:
+        engine = _backup_engine(args)
+        service = RestoreService(engine)
+        manifest = load_manifest(Path(args.manifest)) if args.manifest else None
+        plan = service.plan(args.snapshot, str(args.target), manifest=manifest)
+        _print_restore_plan(plan)
+        provenance = service.restore(
+            args.snapshot,
+            str(args.target),
+            manifest=manifest,
+            approve=args.approve,
+            confirm=_interactive_restore_confirm(),
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    print(
+        f"restored: snapshot {provenance.snapshot_id} -> {provenance.target} "
+        f"(verified={provenance.verified})"
+    )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the Shopstack CLI and return the process exit code."""
     parser = build_parser()
@@ -1191,6 +1371,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_reconcile(args)
     if args.command == "tls":
         return _run_tls(args)
+    if args.command == "backup":
+        return _run_backup(args)
+    if args.command == "restore":
+        return _run_restore(args)
 
     parser.error(f"unknown command: {args.command}")
     return 2
