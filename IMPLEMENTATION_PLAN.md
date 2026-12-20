@@ -196,3 +196,11 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Evidence:** `pytest` (143 passed); `ruff check .`; `ruff format --check .`; `mypy` (65 files). Live CLI run: a patch merged cleanly with a non-overlapping upstream change (`1 X 3 4`) and exited 0; an overlapping upstream change reported `base: 2 / ours: X / theirs: Y` and exited 1 without silently discarding either side.
 - **Known limitation:** Three-way merge handles non-overlapping and identical changes cleanly and reports overlapping differences as conflicts; it does not attempt sub-line or intra-hunk auto-resolution.
 - **Follow-up:** None required for the milestone scope.
+
+### M8 - TLS and certificate lifecycle
+
+- **Status:** In progress - implementation complete and live issuance verified against a local ACME test server.
+- **Delivered:** `src/shopstack/tls/` (key/CSR/certificate helpers, ACME client over the `acme` library, HTTP-01 webroot and DNS-01 provider solvers, a `DNSProvider` interface with a file-based provider, and a certificate manager with issue/renew/status); account keys, private keys and certificates persisted in the state directory with `0600` private-material permissions; validation-before-deploy and proxy reload callback; `shopstack tls issue|renew|status` CLI with `--directory`, `--challenge`, `--webroot`, `--dns-file`, `--reload-command`, `--insecure` and `renew --force`; `TLS.md` and ADR-021.
+- **Evidence:** `pytest` (154 passed); `ruff check .`; `ruff format --check .`; `mypy` (75 files). Live against Pebble (local ACME test server): `tls issue` issued a certificate for the project domains; `tls status` reported it with 89 days remaining; `tls renew` correctly skipped when not due and re-issued with `--force`; after stopping Pebble, `tls renew --force` failed cleanly (exit 1) and the previously valid certificate state was retained unchanged.
+- **Known limitation:** The only DNS-01 provider is the file-based provider for local testing; real cloud DNS providers (Cloudflare, Route53) implement the same interface but are not yet shipped. Proxy reload is a configurable command hook rather than an integrated nginx reload.
+- **Follow-up:** Add a real DNS-01 provider and integrate proxy reload with the rendered web service in M10 hardening.

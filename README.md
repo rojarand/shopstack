@@ -22,6 +22,7 @@ No host Python installation is required. Installing Docker requires root, so the
 - [Infrastructure and planning](INFRASTRUCTURE.md) - Compose rendering, desired-vs-observed planning, state, status and verification.
 - [Application integrations](APPLICATION.md) - PrestaShop retrieval, artifact build, provenance and health checks.
 - [Customisations](CUSTOMISATION.md) - development workspace, change detection and capture.
+- [TLS](TLS.md) - Let's Encrypt issuance, renewal and certificate lifecycle.
 - [Architecture decisions](DECISIONS.md) — decisions and rationale.
 - [Operations guide](OPERATIONS.md) — deployment, backup, restoration and maintenance.
 - [Contributing guide](CONTRIBUTING.md) - Docker-only development workflow, supported Python policy and quality gates.

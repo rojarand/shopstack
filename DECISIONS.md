@@ -139,3 +139,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Store each captured patch with metadata (source path, SHA-256 checksum, deterministic application order) and the upstream baseline version/checksum it was made against. Reconcile patches against a new baseline by applying them directly where the context still matches, falling back to a line-based three-way merge (base/ours/theirs); report conflicts explicitly and block builds on unresolved conflicts.
 
 **Rationale:** Deterministic ordering and explicit conflict reporting ensure customisations are never silently dropped or silently accepted during upstream upgrades.
+
+## ADR-021 - TLS certificate lifecycle
+
+**Status:** Accepted
+
+**Decision:** Manage TLS through ACME (Let's Encrypt and compatible test servers) with pluggable HTTP-01 and DNS-01 challenge solvers behind interfaces. Persist account keys, private keys and issued certificates in the project state directory with restrictive permissions; validate a renewed certificate before deploying and reloading the proxy, and never replace a valid certificate on renewal failure.
+
+**Rationale:** A pluggable challenge model supports both challenge types and local test servers, while validation-before-deploy and restrictive storage keep renewal safe and secrets protected.

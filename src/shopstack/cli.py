@@ -63,6 +63,15 @@ from shopstack.state import (
     record_deployment_state,
     verify_state,
 )
+from shopstack.tls import (
+    CertificateManager,
+    CertificateStorage,
+    Dns01Solver,
+    FileDNSProvider,
+    Http01Solver,
+    LetEncryptClient,
+    TlsError,
+)
 from shopstack.versioning import (
     VersioningError,
     find_application_release,
@@ -82,6 +91,7 @@ _CLI_ERRORS = (
     StateError,
     ApplicationError,
     CustomisationError,
+    TlsError,
 )
 
 
@@ -359,6 +369,71 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Approve the capture proposal without an interactive prompt.",
     )
+
+    tls_parser = subparsers.add_parser("tls", help="Manage TLS certificates.")
+    tls_subparsers = tls_parser.add_subparsers(dest="tls_command", required=True)
+    for name, help_text in (
+        ("issue", "Issue a new TLS certificate."),
+        ("renew", "Renew the TLS certificate when due."),
+        ("status", "Report TLS certificate status."),
+    ):
+        sub = tls_subparsers.add_parser(name, help=help_text)
+        sub.add_argument(
+            "root",
+            nargs="?",
+            default=Path("."),
+            type=Path,
+            help="Configuration repository root (default: current directory).",
+        )
+        sub.add_argument(
+            "--project",
+            dest="project_id",
+            help="Project identifier. Required when the repository has multiple projects.",
+        )
+        sub.add_argument(
+            "--state-dir",
+            type=Path,
+            help="State directory (default: <root>/.shopstack-state).",
+        )
+        sub.add_argument(
+            "--directory",
+            help="ACME directory URL (default: Let's Encrypt production).",
+        )
+        sub.add_argument(
+            "--email",
+            help="ACME account email (default: from configuration).",
+        )
+        sub.add_argument(
+            "--challenge",
+            choices=["http-01", "dns-01"],
+            help="Challenge type (default: from configuration).",
+        )
+        sub.add_argument(
+            "--webroot",
+            type=Path,
+            help="Webroot for HTTP-01 challenges.",
+        )
+        sub.add_argument(
+            "--dns-file",
+            type=Path,
+            help="DNS TXT record file for the file DNS provider.",
+        )
+        sub.add_argument(
+            "--reload-command",
+            help="Command to run after certificate deployment.",
+        )
+        if name != "status":
+            sub.add_argument(
+                "--insecure",
+                action="store_true",
+                help="Do not verify the ACME server TLS certificate (local test servers).",
+            )
+        if name == "renew":
+            sub.add_argument(
+                "--force",
+                action="store_true",
+                help="Renew even if the certificate is not yet due.",
+            )
 
     return parser
 
@@ -1018,6 +1093,72 @@ def _run_reconcile(args: argparse.Namespace) -> int:
     return 0 if result.clean else 1
 
 
+_LETSENCRYPT_DIRECTORY = "https://acme-v02.api.letsencrypt.org/directory"
+
+
+def _run_tls(args: argparse.Namespace) -> int:
+    try:
+        configuration = _load_single_config(args.root, args.project_id)
+        domains = list(configuration.domains)
+        tls_settings = configuration.settings.tls
+
+        email = args.email or tls_settings.email
+        if email is None:
+            raise TlsError("ACME account email is required (set settings.tls.email or --email)")
+        directory = args.directory or _LETSENCRYPT_DIRECTORY
+        challenge = args.challenge or tls_settings.challenge
+
+        storage = CertificateStorage(
+            _state_dir(args) / configuration.organisation_id / configuration.project_id / "tls"
+        )
+
+        def client_factory(account_key_pem: str) -> LetEncryptClient:
+            return LetEncryptClient(
+                directory,
+                email,
+                account_key_pem,
+                verify_ssl=not getattr(args, "insecure", False),
+            )
+
+        def reload() -> None:
+            if args.reload_command:
+                subprocess.run(args.reload_command, shell=True, check=True)
+
+        manager = CertificateManager(client_factory, storage, reload=reload)
+
+        http01: Http01Solver | None = None
+        dns01: Dns01Solver | None = None
+        if challenge == "http-01":
+            http01 = Http01Solver(args.webroot or Path("/var/www/html"))
+        elif challenge == "dns-01":
+            if args.dns_file is None:
+                raise TlsError("--dns-file is required for the file DNS provider")
+            dns01 = Dns01Solver(FileDNSProvider(args.dns_file))
+
+        if args.tls_command == "issue":
+            state = manager.issue(domains, http01=http01, dns01=dns01)
+            print(f"issued: {', '.join(domains)} (expires {state.not_after})")
+        elif args.tls_command == "renew":
+            result = manager.renew(domains, http01=http01, dns01=dns01, force=args.force)
+            if result is None:
+                print("renew: not due")
+            else:
+                print(f"renewed: {', '.join(domains)} (expires {result.not_after})")
+        else:
+            status = manager.status()
+            if not status.present:
+                print("tls: no certificate issued")
+            else:
+                print(
+                    f"tls: {', '.join(status.domains)} expires {status.not_after} "
+                    f"({status.days_remaining} days)"
+                )
+        return 0
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the Shopstack CLI and return the process exit code."""
     parser = build_parser()
@@ -1048,6 +1189,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_capture(args)
     if args.command == "reconcile":
         return _run_reconcile(args)
+    if args.command == "tls":
+        return _run_tls(args)
 
     parser.error(f"unknown command: {args.command}")
     return 2
