@@ -1,0 +1,69 @@
+schema_version = 1
+id = "example-shop"
+name = "Example Shop"
+organisation = "example-org"
+domains = ["shop.example.com", "www.example.com"]
+
+[[secrets]]
+name = "DATABASE_PASSWORD"
+purpose = "Password for the application database user"
+
+[[secrets]]
+name = "BACKUP_ENCRYPTION_KEY"
+purpose = "Encryption key for backup repositories"
+
+[[secrets]]
+name = "GOOGLE_DRIVE_CREDENTIALS"
+purpose = "rclone credentials for the Google Drive backup destination"
+
+[[secrets]]
+name = "BACKUP_SFTP_PRIVATE_KEY"
+purpose = "SSH private key for the remote SFTP backup destination"
+
+[settings.application]
+type = "prestashop"
+version_policy = "pinned"
+version = "8.2.0"
+
+[settings.runtime]
+php = "8.2"
+memory_limit = "768M"
+
+[settings.database]
+engine = "mariadb"
+version_policy = "latest-patch"
+
+[settings.web]
+server = "nginx"
+
+[settings.services.redis]
+enabled = true
+maxmemory = "256M"
+
+[settings.services.mail]
+enabled = false
+
+[settings.tls]
+enabled = true
+provider = "letsencrypt"
+challenge = "http-01"
+email = "ops@example.com"
+
+[settings.backup]
+enabled = true
+schedule = "0 2 * * *"
+retention_days = 30
+
+[[settings.backup.destinations]]
+name = "google-drive"
+type = "google-drive"
+required_secrets = ["BACKUP_ENCRYPTION_KEY", "GOOGLE_DRIVE_CREDENTIALS"]
+
+[[settings.backup.destinations]]
+name = "remote-sftp"
+type = "sftp"
+required_secrets = ["BACKUP_ENCRYPTION_KEY", "BACKUP_SFTP_PRIVATE_KEY"]
+
+[settings.resources]
+cpu_limit = 2.0
+memory_limit = "2G"

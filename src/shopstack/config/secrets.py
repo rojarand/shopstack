@@ -1,0 +1,161 @@
+"""Secret-file parsing and permission checks.
+
+Secret values are intentionally never included in diagnostics, exceptions or repr output.
+"""
+
+from __future__ import annotations
+
+import re
+import stat
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from types import MappingProxyType
+
+from shopstack.config.errors import ConfigurationError, Diagnostic
+from shopstack.config.models import SECRET_NAME_PATTERN
+
+SECRET_FILE_NAME = "secrets.env"
+
+
+class SecretFile:
+    """Loaded secret values with a representation that never exposes values."""
+
+    def __init__(self, path: Path, values: Mapping[str, str]) -> None:
+        self.path = path
+        self._values = MappingProxyType(dict(values))
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Return secret names in sorted order."""
+        return tuple(sorted(self._values))
+
+    def get(self, name: str) -> str:
+        """Return a secret value by name."""
+        return self._values[name]
+
+    def __repr__(self) -> str:
+        return f"SecretFile(path={self.path!r}, names={self.names!r})"
+
+    def __str__(self) -> str:
+        return repr(self)
+
+
+def check_secret_file_permissions(path: Path) -> None:
+    """Require a secret file to have no group or other permissions."""
+    try:
+        file_stat = path.stat()
+    except OSError as exc:
+        reason = exc.strerror or exc.__class__.__name__
+        raise ConfigurationError(
+            Diagnostic(message=f"cannot inspect secret file: {reason}", source=path)
+        ) from exc
+
+    if not stat.S_ISREG(file_stat.st_mode):
+        raise ConfigurationError(
+            Diagnostic(message="secret path must be a regular file", source=path)
+        )
+
+    mode = stat.S_IMODE(file_stat.st_mode)
+    if mode & 0o077:
+        raise ConfigurationError(
+            Diagnostic(
+                message=(
+                    f"secret file permissions {mode:04o} are too open; "
+                    "expected 0600 or stricter with no group or other access"
+                ),
+                source=path,
+            )
+        )
+
+
+def _parse_secret_file(path: Path, text: str) -> tuple[dict[str, str], list[Diagnostic]]:
+    values: dict[str, str] = {}
+    diagnostics: list[Diagnostic] = []
+
+    for line_number, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" not in line:
+            diagnostics.append(
+                Diagnostic(
+                    message=f"line {line_number}: expected KEY=VALUE",
+                    source=path,
+                )
+            )
+            continue
+
+        raw_key, raw_value = line.split("=", 1)
+        key = raw_key.strip()
+        if not _is_valid_secret_name(key):
+            diagnostics.append(
+                Diagnostic(
+                    message=(
+                        f"line {line_number}: invalid secret name; "
+                        "use uppercase letters, digits and underscores"
+                    ),
+                    source=path,
+                )
+            )
+            continue
+        if key in values:
+            diagnostics.append(
+                Diagnostic(
+                    message=f"line {line_number}: duplicate secret name '{key}'",
+                    source=path,
+                )
+            )
+            continue
+
+        value = raw_value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        values[key] = value
+
+    return values, diagnostics
+
+
+def _is_valid_secret_name(name: str) -> bool:
+    return re.fullmatch(SECRET_NAME_PATTERN, name) is not None
+
+
+def load_secret_file(path: Path, required_names: Iterable[str]) -> SecretFile:
+    """Load and validate a project secret file without exposing values."""
+    check_secret_file_permissions(path)
+
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) else "file is not valid UTF-8"
+        raise ConfigurationError(
+            Diagnostic(
+                message=f"cannot read secret file: {reason or exc.__class__.__name__}",
+                source=path,
+            )
+        ) from exc
+
+    values, diagnostics = _parse_secret_file(path, text)
+    required = set(required_names)
+    provided = set(values)
+
+    for missing_name in sorted(required - provided):
+        diagnostics.append(
+            Diagnostic(message=f"missing required secret '{missing_name}'", source=path)
+        )
+    for extra_name in sorted(provided - required):
+        diagnostics.append(
+            Diagnostic(
+                message=f"secret '{extra_name}' is not declared in project configuration",
+                source=path,
+            )
+        )
+    for secret_name in sorted(provided & required):
+        if values[secret_name] == "":
+            diagnostics.append(Diagnostic(message=f"secret '{secret_name}' is empty", source=path))
+
+    if diagnostics:
+        raise ConfigurationError(diagnostics)
+
+    return SecretFile(path, values)

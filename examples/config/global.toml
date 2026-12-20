@@ -1,0 +1,21 @@
+schema_version = 1
+
+[defaults.application]
+type = "prestashop"
+version_policy = "latest-stable"
+
+[defaults.runtime]
+php = "8.2"
+memory_limit = "512M"
+
+[defaults.database]
+engine = "mariadb"
+version_policy = "latest-patch"
+
+[defaults.web]
+server = "nginx"
+
+[defaults.deployment]
+environment = "production"
+keep_releases = 5
+require_destructive_confirmation = true

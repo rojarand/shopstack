@@ -75,3 +75,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Pin the Shopstack execution image to Python 3.13.5 (`python:3.13.5-slim-bookworm`) and manage locked dependencies with `uv` (`uv.lock` committed; Docker and CI use `uv sync --frozen`). Direct dependencies and the `uv` tool version are pinned exactly.
 
 **Rationale:** Reproducible execution does not depend on host Python or floating package resolution. Python upgrades are deliberate, reviewable changes across the image, metadata, lock file and tests.
+
+## ADR-013 - Configuration format and precedence
+
+**Status:** Accepted
+
+**Decision:** Store non-secret desired configuration in TOML with explicit `schema_version` values. Resolve in the deterministic order of built-in defaults, global defaults, organisation defaults and project settings, with recursive mapping merge and replacement of lists/scalars. Keep secrets in a separate project `secrets.env` file with restrictive permissions and never include secret values in diagnostics or output.
+
+**Rationale:** Standard-library TOML parsing avoids parser ambiguity, strict schemas catch unknown or mistyped fields, and a fixed layer order makes shared defaults predictable without allowing generated state or secrets to mix into desired configuration.
