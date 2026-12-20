@@ -132,6 +132,7 @@ Update each milestone with status, PR/commit references, test evidence, known li
 ### M0 - Repository foundations
 
 - **Status:** In progress - implementation complete; Docker acceptance verification pending.
+- **Commit:** `7bec7b5` (implementation).
 - **Delivered:** `src/` package layout with `shopstack` and `python -m shopstack` entry points; `shopstack version`; `pyproject.toml` metadata, Python 3.13 policy and strict tool configuration; committed `uv.lock`; pinned multi-stage `Dockerfile` and `compose.yaml` development/runtime services; pytest, ruff and mypy configuration; `.gitignore` and `.dockerignore`; `CONTRIBUTING.md`, README/AGENTS links and ADR-012.
 - **Evidence:** Local verification with pinned uv 0.14.0: `uv lock --check`; `pytest` (4 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 4 files); `shopstack version` outputs `shopstack 0.1.0`.
 - **Known limitation:** The authoring environment has no Docker daemon or Docker CLI, so `docker compose build`, runtime image `shopstack version` and tests inside the dev image could not be executed here. Both required image tags were confirmed present; compose/Dockerfile acceptance checks remain to be run on a Docker-capable checkout.
