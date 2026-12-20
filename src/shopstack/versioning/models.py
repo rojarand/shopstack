@@ -17,6 +17,7 @@ from shopstack.config.models import (
 )
 
 Sha256Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+ArchiveUrl = Annotated[str, Field(min_length=1, max_length=2048, pattern=r"^https://")]
 VersionString = Annotated[
     str,
     Field(pattern=r"^[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.-]+)?$", max_length=64),
@@ -74,7 +75,8 @@ class ApplicationReleaseMetadata(SchemaBase):
         DatabaseEngine, Annotated[list[MinorVersion], Field(min_length=1)]
     ]
     supported_web_servers: Annotated[list[WebServer], Field(min_length=1)]
-    checksum: Sha256Digest | None = None
+    archive_url: ArchiveUrl | None = None
+    archive_sha256: Sha256Digest | None = None
 
     def compatibility_problem(
         self,

@@ -62,7 +62,7 @@ def test_render_uses_immutable_image_references(tmp_path: Path) -> None:
     _, lock, stack = _render(tmp_path)
 
     assert stack.services["db"].image == lock.components.database.image.reference
-    assert stack.services["app"].image == lock.components.php.image.reference
+    assert stack.services["app"].image == "shopstack-app-org-shop:8.2.0"
     assert stack.services["web"].image == lock.components.web.image.reference
     assert "@sha256:" in stack.services["db"].image
 

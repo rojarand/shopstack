@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from shopstack.application.models import HealthResult
 from shopstack.infrastructure.components import ObservedStack
 from shopstack.state.drift import compare_state
 from shopstack.state.models import (
@@ -18,8 +19,9 @@ def verify_state(
     *,
     volumes: dict[str, bool],
     networks: dict[str, bool],
+    application_health: HealthResult | None = None,
 ) -> VerificationReport:
-    """Verify services, volumes and networks against a recorded deployment."""
+    """Verify services, volumes, networks and application health."""
     drift = {entry.service: entry for entry in compare_state(recorded, observed)}
 
     services: list[ServiceHealth] = []
@@ -50,4 +52,9 @@ def verify_state(
             )
         )
 
-    return VerificationReport(services=services, volumes=volumes, networks=networks)
+    return VerificationReport(
+        services=services,
+        volumes=volumes,
+        networks=networks,
+        application_health=application_health,
+    )

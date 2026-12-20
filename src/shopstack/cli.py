@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from shopstack import __version__
+from shopstack.application import (
+    ApplicationError,
+    BuildError,
+    build_artifact,
+    check_http_health,
+)
 from shopstack.config import (
     ConfigurationError,
     LoadedConfiguration,
@@ -40,6 +47,7 @@ from shopstack.state import (
 )
 from shopstack.versioning import (
     VersioningError,
+    find_application_release,
     load_compatibility_catalog,
     load_lock,
     load_lock_for_restore,
@@ -49,7 +57,13 @@ from shopstack.versioning import (
     write_lock,
 )
 
-_CLI_ERRORS = (ConfigurationError, VersioningError, InfrastructureError, StateError)
+_CLI_ERRORS = (
+    ConfigurationError,
+    VersioningError,
+    InfrastructureError,
+    StateError,
+    ApplicationError,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -188,6 +202,49 @@ def build_parser() -> argparse.ArgumentParser:
             type=Path,
             help="State directory (default: <root>/.shopstack-state).",
         )
+        if command_name == "verify":
+            subparser.add_argument(
+                "--health-url",
+                help="Application HTTP endpoint to probe as part of verification.",
+            )
+
+    build_parser = subparsers.add_parser(
+        "build",
+        help="Retrieve, verify and build the immutable application artifact.",
+    )
+    build_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    build_parser.add_argument(
+        "--project",
+        dest="project_id",
+        help="Project identifier. Required when the repository has multiple projects.",
+    )
+    build_parser.add_argument(
+        "--lock",
+        required=True,
+        type=Path,
+        help="Existing deployment lock produced by `shopstack resolve`.",
+    )
+    build_parser.add_argument(
+        "--platform",
+        default="linux/amd64",
+        help="Target platform in OS/architecture form (default: linux/amd64).",
+    )
+    build_parser.add_argument(
+        "--state-dir",
+        type=Path,
+        help="State directory for build provenance (default: <root>/.shopstack-state).",
+    )
+    build_parser.add_argument(
+        "--build-dir",
+        type=Path,
+        help="Build workspace directory (default: a temporary directory).",
+    )
 
     return parser
 
@@ -299,6 +356,9 @@ def _print_verify_report(report: VerificationReport) -> None:
         mark = "ok" if ok else "FAIL"
         drift = f" ({service.drift.value})" if service.drift else ""
         print(f"  {service.name:<16} {service.status:<12} {mark}{drift}")
+    if report.application_health is not None:
+        mark = "ok" if report.application_health.ok else "FAIL"
+        print(f"  application      {report.application_health.detail:<12} {mark}")
     print("volumes:")
     for name in sorted(report.volumes):
         print(f"  {name}: {'present' if report.volumes[name] else 'MISSING'}")
@@ -546,13 +606,79 @@ def _run_verify(args: argparse.Namespace) -> int:
             )
         finally:
             compose_file.unlink(missing_ok=True)
-        report = verify_state(state, observed, volumes=volumes, networks=networks)
+        application_health = (
+            check_http_health(args.health_url)
+            if getattr(args, "health_url", None) is not None
+            else None
+        )
+        report = verify_state(
+            state,
+            observed,
+            volumes=volumes,
+            networks=networks,
+            application_health=application_health,
+        )
     except _CLI_ERRORS as exc:
         _print_error(exc)
         return 1
 
     _print_verify_report(report)
     return 0 if report.healthy else 1
+
+
+def _run_build(args: argparse.Namespace) -> int:
+    build_dir: Path | None = None
+    temporary = args.build_dir is None
+    try:
+        loaded = _load_single(args.root, args.project_id)
+        configuration = loaded.config
+        lock = validate_lock_target(
+            load_lock(args.lock),
+            organisation_id=configuration.organisation_id,
+            project_id=configuration.project_id,
+            platform=args.platform,
+        )
+        catalog = load_compatibility_catalog()
+        application = lock.components.application
+        release = find_application_release(catalog.catalog, application.type, application.version)
+        if release is None or release.archive_url is None or release.archive_sha256 is None:
+            raise BuildError(
+                f"application '{application.type}' version "
+                f"'{application.version}' has no upstream distribution metadata"
+            )
+
+        if args.build_dir is not None:
+            build_dir = Path(args.build_dir)
+        else:
+            build_dir = Path(tempfile.mkdtemp(prefix="shopstack-build-"))
+
+        provenance = build_artifact(
+            application_type=application.type,
+            organisation_id=configuration.organisation_id,
+            project_id=configuration.project_id,
+            version=application.version,
+            upstream_url=release.archive_url,
+            upstream_sha256=release.archive_sha256,
+            base_image=lock.components.php.image.reference,
+            shopstack_version=__version__,
+            build_dir=build_dir,
+        )
+        state_dir = StateStore(_state_dir(args)).save_provenance(
+            configuration.organisation_id,
+            configuration.project_id,
+            provenance,
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+    finally:
+        if temporary and build_dir is not None:
+            shutil.rmtree(build_dir, ignore_errors=True)
+
+    print(f"artifact: {provenance.artifact_image}")
+    print(f"digest: {provenance.artifact_digest}")
+    print(f"provenance recorded: {state_dir}")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -575,6 +701,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_status(args)
     if args.command == "verify":
         return _run_verify(args)
+    if args.command == "build":
+        return _run_build(args)
 
     parser.error(f"unknown command: {args.command}")
     return 2

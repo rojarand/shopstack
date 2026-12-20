@@ -1,6 +1,10 @@
 """Compatibility metadata, version resolution and deployment locks."""
 
-from shopstack.versioning.catalog import LoadedCatalog, load_compatibility_catalog
+from shopstack.versioning.catalog import (
+    LoadedCatalog,
+    find_application_release,
+    load_compatibility_catalog,
+)
 from shopstack.versioning.errors import CatalogError, LockError, VersioningError
 from shopstack.versioning.lock import (
     load_lock,
@@ -29,6 +33,7 @@ __all__ = [
     "LockedImage",
     "PlatformName",
     "VersioningError",
+    "find_application_release",
     "load_compatibility_catalog",
     "load_lock",
     "load_lock_for_restore",

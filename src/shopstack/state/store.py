@@ -8,10 +8,12 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from shopstack.application.models import BuildProvenance
 from shopstack.state.models import DeploymentState
 
 STATE_FILE = "state.json"
 COMPOSE_FILE = "compose.yaml"
+PROVENANCE_FILE = "provenance.json"
 
 
 class StateError(Exception):
@@ -67,6 +69,33 @@ class StateStore:
         self._atomic_write(directory / STATE_FILE, state_text)
         self._atomic_write(directory / COMPOSE_FILE, compose_yaml)
         return directory
+
+    def save_provenance(
+        self,
+        organisation_id: str,
+        project_id: str,
+        provenance: BuildProvenance,
+    ) -> Path:
+        directory = self.project_dir(organisation_id, project_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(provenance.model_dump(mode="json"), indent=2, sort_keys=True) + "\n"
+        self._atomic_write(directory / PROVENANCE_FILE, text)
+        return directory
+
+    def load_provenance(self, organisation_id: str, project_id: str) -> BuildProvenance | None:
+        path = self.project_dir(organisation_id, project_id) / PROVENANCE_FILE
+        if not path.exists():
+            return None
+        try:
+            text = path.read_text(encoding="utf-8")
+            data = json.loads(text)
+        except (OSError, json.JSONDecodeError) as exc:
+            raise StateError(f"cannot read provenance file {path}: {exc}") from exc
+        try:
+            return BuildProvenance.model_validate(data)
+        except ValidationError as exc:
+            fields = ", ".join(".".join(str(part) for part in item["loc"]) for item in exc.errors())
+            raise StateError(f"invalid build provenance in {path}: {fields}") from exc
 
     @staticmethod
     def _atomic_write(path: Path, content: str) -> None:

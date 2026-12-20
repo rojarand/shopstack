@@ -2,7 +2,7 @@
 
 ## Before changing code
 
-1. Read `README.md`, `ARCHITECTURE.md`, `SPECIFICATION.md`, `IMPLEMENTATION_PLAN.md`, `CONFIGURATION.md`, `VERSIONING.md`, `INFRASTRUCTURE.md`, `CONTRIBUTING.md` and relevant entries in `DECISIONS.md`.
+1. Read `README.md`, `ARCHITECTURE.md`, `SPECIFICATION.md`, `IMPLEMENTATION_PLAN.md`, `CONFIGURATION.md`, `VERSIONING.md`, `INFRASTRUCTURE.md`, `APPLICATION.md`, `CONTRIBUTING.md` and relevant entries in `DECISIONS.md`.
 2. Inspect the existing repository before proposing or applying changes.
 3. Identify the milestone and acceptance criteria being worked on.
 4. Do not assume a feature exists because it is described in documentation.

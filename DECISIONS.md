@@ -115,3 +115,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Record applied deployment state (project, platform, config revision, lock digest, per-service image/config digest and resource identifiers) as deterministic JSON in a state directory separate from desired configuration, together with the applied Compose file. `shopstack status` compares recorded state against live state and reports drift; `shopstack verify` checks container running state, volumes and networks, both without changing desired configuration.
 
 **Rationale:** Recording what was applied makes discrepancies observable and auditable, and keeping generated state in a gitignored directory preserves the separation between desired configuration and generated state.
+
+## ADR-018 - Application artifact build pipeline
+
+**Status:** Accepted
+
+**Decision:** Build the PrestaShop application as an immutable image by retrieving the pinned upstream archive, verifying its SHA-256, extracting it into a clean build context, layering it onto the locked PHP runtime image with a deterministic Dockerfile, and recording provenance (upstream URL/checksum, base image, artifact image/digest, customisation revision, tooling versions). The rendered application service uses the deterministic artifact image name, and health checks use an HTTP probe integrated into `shopstack verify`.
+
+**Rationale:** Immutable artifacts make the deployed application runtime reproducible and auditable, matching the upstream archive to its verified checksum and the recorded lock.

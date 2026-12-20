@@ -12,6 +12,8 @@ supported_php = ["8.1", "8.2"]
 supported_database_engines = ["mariadb", "mysql"]
 supported_database_minors = { mariadb = ["11.4"], mysql = ["8.4"] }
 supported_web_servers = ["nginx"]
+archive_url = "https://github.com/PrestaShop/PrestaShop/releases/download/8.1.7/prestashop_8.1.7.zip"
+archive_sha256 = "sha256:a91ec54ad10e21908f3e90333ef1f0e193d0ccbaaa029d54719846addef7171a"
 
 [[applications.prestashop.releases]]
 version = "8.2.0"
@@ -19,6 +21,8 @@ supported_php = ["8.1", "8.2"]
 supported_database_engines = ["mariadb", "mysql"]
 supported_database_minors = { mariadb = ["11.4"], mysql = ["8.4"] }
 supported_web_servers = ["nginx"]
+archive_url = "https://github.com/PrestaShop/PrestaShop/releases/download/8.2.0/prestashop_8.2.0.zip"
+archive_sha256 = "sha256:d512d05ffa30dcde9819b6a867694fa24b447ae32acaded6cce9d19472bc9cd1"
 
 [components.php]
 

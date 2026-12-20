@@ -320,7 +320,7 @@ def resolve_lock(
             application=LockedApplication(
                 type=settings.application.type,
                 version=application_release.version,
-                checksum=application_release.checksum,
+                checksum=application_release.archive_sha256,
             ),
             php=_locked_component(php_release),
             database=LockedDatabase(

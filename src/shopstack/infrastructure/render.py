@@ -6,6 +6,7 @@ from typing import Any
 
 import yaml
 
+from shopstack.application.prestashop import artifact_image_name
 from shopstack.config.models import ResolvedConfiguration
 from shopstack.infrastructure.components import DesiredService, DesiredStack, ServiceKind
 from shopstack.versioning.models import DeploymentLock
@@ -77,7 +78,11 @@ def render_stack(config: ResolvedConfiguration, lock: DeploymentLock) -> Desired
     }
     services["app"] = DesiredService(
         name="app",
-        image=components.php.image.reference,
+        image=artifact_image_name(
+            config.organisation_id,
+            config.project_id,
+            components.application.version,
+        ),
         kind=ServiceKind.APPLICATION,
         environment=app_environment,
         depends_on=["db"],

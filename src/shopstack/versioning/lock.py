@@ -267,8 +267,8 @@ def validate_lock_for_restore(
             )
         if (
             components.application.checksum is not None
-            and application_release.checksum is not None
-            and components.application.checksum != application_release.checksum
+            and application_release.archive_sha256 is not None
+            and components.application.checksum != application_release.archive_sha256
         ):
             errors.append(
                 f"recorded checksum for application '{components.application.type}' "

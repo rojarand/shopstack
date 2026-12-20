@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from shopstack.application.models import HealthResult
+
 
 class RecordedService(BaseModel):
     """A service recorded as applied in the deployment state."""
@@ -71,17 +73,19 @@ class ServiceHealth(BaseModel):
 
 
 class VerificationReport(BaseModel):
-    """Result of verifying containers, volumes and networks."""
+    """Result of verifying containers, volumes, networks and application health."""
 
     model_config = ConfigDict(frozen=True)
 
     services: list[ServiceHealth]
     volumes: dict[str, bool]
     networks: dict[str, bool]
+    application_health: HealthResult | None = None
 
     @property
     def healthy(self) -> bool:
         services_ok = all(service.running and service.matches for service in self.services)
         volumes_ok = all(self.volumes.values()) if self.volumes else True
         networks_ok = all(self.networks.values()) if self.networks else True
-        return services_ok and volumes_ok and networks_ok
+        health_ok = self.application_health.ok if self.application_health is not None else True
+        return services_ok and volumes_ok and networks_ok and health_ok

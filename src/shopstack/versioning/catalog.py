@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from shopstack.versioning.errors import CatalogError
 from shopstack.versioning.models import (
+    ApplicationCatalog,
     ApplicationReleaseMetadata,
     CatalogRelease,
     CompatibilityCatalog,
@@ -98,6 +99,11 @@ def _check_application_releases(
         if release.version in seen_versions:
             errors.append(f"{source}: {label}.version: duplicate release '{release.version}'")
         seen_versions.add(release.version)
+
+        if (release.archive_url is None) != (release.archive_sha256 is None):
+            errors.append(
+                f"{source}: {label}: archive_url and archive_sha256 must both be set or both unset"
+            )
 
         for php_index, php_minor in enumerate(release.supported_php):
             if php_minor not in php_minors:
@@ -189,6 +195,19 @@ def _parse_catalog(raw: bytes, source: str) -> CompatibilityCatalog:
         return CompatibilityCatalog.model_validate(data)
     except ValidationError as exc:
         raise _format_validation_error(source, exc) from exc
+
+
+def find_application_release(
+    catalog: CompatibilityCatalog,
+    application_type: str,
+    version: str,
+) -> ApplicationReleaseMetadata | None:
+    """Find an application release in the catalog by type and exact version."""
+    application_catalog: ApplicationCatalog = getattr(catalog.applications, application_type)
+    for release in application_catalog.releases:
+        if release.version == version:
+            return release
+    return None
 
 
 def load_compatibility_catalog(path: Path | None = None) -> LoadedCatalog:

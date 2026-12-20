@@ -51,7 +51,7 @@ The schema records:
 
 Store generated locks separately from desired configuration, for example at `locks/<project-id>.lock.json` in the deployment repository. The lock must be retained or committed according to the deployment repository policy.
 
-Current M2 limitation: application upstream checksum and customisation revision are present in the schema but remain `null` until the PrestaShop artifact and customisation milestones populate them.
+The application checksum is populated from the catalog's verified upstream archive checksum during resolution. The customisation revision remains `null` until M6 records the per-project customisation repository revision.
 
 ## CLI usage
 
