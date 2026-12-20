@@ -1,0 +1,131 @@
+# Shopstack Requirements Specification
+
+**Status:** Initial requirements baseline  
+**Normative language:** “MUST” indicates a required behaviour; “SHOULD” indicates a strong recommendation; “MAY” indicates an optional capability.
+
+## 1. Product requirements
+
+- Shopstack MUST support multiple independent projects.
+- Shopstack MUST be application-agnostic at framework level.
+- The initial supported application integration MUST be PrestaShop.
+- The architecture MUST permit future integrations such as WooCommerce, Magento and generic applications.
+- Adding or changing a project SHOULD normally require only declarative Git configuration plus, when needed, a per-project customisation repository change.
+
+## 2. Source control and configuration
+
+- All non-secret configuration, schemas, templates, Dockerfiles, Compose definitions, compatibility data, deployment/backup policies, examples, documentation and tests MUST be version-controlled.
+- Actual secret values MUST NOT be committed.
+- Configuration MUST be schema-validated.
+- Configuration precedence MUST be deterministic and documented.
+- Project configuration MUST support optional and configurable services.
+- Generated state MUST NOT silently overwrite desired configuration.
+
+## 3. Execution environment
+
+- Shopstack MUST be implemented in Python.
+- The Python runtime and Python dependencies MUST be controlled by a versioned Docker execution image.
+- A host Python installation MUST NOT be required.
+- The Python runtime version and dependency lock MUST be reproducible.
+- The initial infrastructure backend MUST be Docker Compose.
+
+## 4. Reproducibility and version management
+
+- New deployments MAY resolve the latest compatible stable versions according to declared policy.
+- Every deployment MUST record exact resolved versions and image digests where available.
+- A deployment lock MUST include Shopstack revision, application version, PHP, database, web server, Compose compatibility, image references/digests, OS/architecture and customisation revision.
+- Restore MUST use the versions recorded in the backup/deployment manifest.
+- Restore MUST NOT silently upgrade components.
+- Upstream application archives MUST be checksum-verified; signature verification SHOULD be used where available.
+
+## 5. Deployment workflow
+
+The framework MUST provide distinct operations for:
+1. configuration validation;
+2. version resolution;
+3. plan generation;
+4. plan display/review;
+5. plan application;
+6. verification;
+7. deployment-state recording.
+
+- Plans MUST distinguish no-op and required changes.
+- Unchanged configuration MUST NOT cause unnecessary recreation of stateful services.
+- Destructive operations MUST require explicit safeguards and confirmation.
+- Unknown or ambiguous state MUST be reported rather than silently treated as safe.
+
+## 6. Application customisations
+
+- The upstream application MUST remain an external pinned dependency.
+- Per-project customisation repositories MUST contain deltas, not a full copy/fork of upstream application source.
+- The development workspace MUST be Docker-based.
+- Change detection MUST identify added, modified, deleted and renamed files.
+- Capture MUST use automatic detection/classification suggestions followed by manual approval.
+- Capture MUST NOT commit changes automatically.
+- Runtime data, cache, logs, uploads and secrets MUST be excluded from source capture by default.
+- Upstream-file modifications SHOULD be represented as ordered patches with baseline metadata.
+- Patch conflicts MUST block production builds until explicitly resolved.
+- Production application code SHOULD be immutable and drift-detected.
+
+## 7. TLS
+
+- Shopstack MUST support automated Let's Encrypt certificate issuance.
+- Shopstack MUST renew certificates automatically before expiration.
+- Renewed certificates MUST be deployed safely to the configured proxy/web server.
+- Reload MUST occur only after successful renewal and validation.
+- Renewal failures and approaching expiry MUST be observable.
+- Multiple domains and subdomains MUST be supported.
+- HTTP-01 MUST be supported; DNS-01 SHOULD be supported where a configured DNS provider integration exists.
+
+## 8. Backups
+
+Initial backup destinations MUST include:
+- Google Drive;
+- a remote Linux host/disk over secure transport (initially SFTP/SSH).
+
+- Backup scheduling and retention MUST be configurable per project.
+- Database backups MUST be consistent.
+- Required application persistent data and restoration metadata MUST be included.
+- Backup manifests MUST record exact component versions, digests/checksums and restoration requirements.
+- Backups containing secrets or sensitive data MUST be encrypted.
+- Backup verification MUST be supported.
+- Backup failure MUST be reported.
+- A single common backup engine SHOULD support both initial destinations. Restic is the proposed initial candidate, pending validation.
+
+## 9. Restoration
+
+- Restore MUST verify the selected backup and manifest before modifying infrastructure.
+- Restore MUST generate and display a plan.
+- Destructive restore actions MUST require explicit confirmation.
+- Restore MUST use recorded component versions.
+- Restore MUST verify infrastructure and application health.
+- Restore MUST record provenance.
+- Restore MUST stop if required versions are unavailable or the target platform is incompatible.
+
+## 10. Secrets and security
+
+- Secret names, schemas and examples MUST be version-controlled; secret values MUST NOT.
+- Initial secret sources MUST include project-specific files and environment variables.
+- Secret files MUST be gitignored and protected by restrictive permissions.
+- External secret providers MAY be added later.
+- Secrets MUST be redacted from logs and excluded from ordinary manifests/state.
+- Credentials used for Google Drive, remote Linux backup, DNS APIs and databases MUST be treated as secrets.
+- Remote backup transport MUST be authenticated and encrypted.
+
+## 11. Operational quality
+
+- Commands MUST provide actionable diagnostics.
+- Logs MUST be structured where practical and MUST redact secret values.
+- Health verification MUST include relevant container/service checks and application-specific checks.
+- The framework MUST detect and report configuration drift where observable.
+- Automated tests MUST cover validation, resolution, planning, idempotency, security-sensitive behaviour, backup/restore and customisation workflows.
+
+## 12. Initial exclusions
+
+Unless separately approved, the first implementation does not require:
+- Kubernetes or other orchestration backends;
+- automatic application feature development;
+- a full upstream application fork per project;
+- automatic commits of captured customisations;
+- automatic conflict resolution that discards either side;
+- a built-in mail server (external Mailcow integration may be configured);
+- a web-based management UI.

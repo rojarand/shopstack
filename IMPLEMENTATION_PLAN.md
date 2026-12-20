@@ -1,0 +1,130 @@
+# Shopstack Implementation Plan
+
+**Status:** Proposed roadmap; no milestone is considered complete merely because it appears here.
+
+This document tracks delivery work. It is intentionally separate from `ARCHITECTURE.md`, which describes the enduring design.
+
+## Delivery rules
+
+- Work in small, reviewable increments.
+- Each milestone must have acceptance criteria and tests.
+- Do not implement later features by bypassing architectural boundaries.
+- Keep desired configuration and generated state separate.
+- Update architecture/decisions when enduring design changes.
+- Record completion in Git history and this plan; do not rewrite the architecture as a progress report.
+
+## M0 — Repository foundations
+
+- Inspect the existing repository before changing it.
+- Establish Python package layout and Docker-controlled development/runtime environment.
+- Add project metadata, dependency lock strategy and supported Python version policy.
+- Add CLI skeleton and `shopstack version`.
+- Add pytest setup, formatting/linting/type-checking policy.
+- Add contributor/agent instructions and documentation structure.
+
+**Acceptance:** clean checkout can build the pinned Shopstack runtime image; CLI version command runs inside it; tests pass; no host Python required.
+
+## M1 — Configuration and schemas
+
+- Define global, organisation and project configuration schemas.
+- Implement deterministic configuration loading and precedence.
+- Add validation and actionable errors.
+- Add non-secret example configuration and secret templates.
+- Add `.gitignore` and secret-file permission checks.
+
+**Acceptance:** valid examples pass; invalid and ambiguous configurations fail with useful diagnostics; secret values are not printed.
+
+## M2 — Version resolution and lock files
+
+- Define compatibility metadata.
+- Implement stable-version selection policies.
+- Resolve and record exact versions and image digests.
+- Validate lock-file schema and platform constraints.
+- Ensure restore mode consumes an existing lock rather than resolving upgrades.
+
+**Acceptance:** same inputs produce deterministic lock output; restore does not silently select newer versions.
+
+## M3 — Docker Compose provider and planner
+
+- Define infrastructure component interfaces.
+- Generate deterministic Compose configuration.
+- Implement desired-vs-observed planning.
+- Classify create/update/replace/delete/no-op/unknown.
+- Add destructive-action safeguards.
+- Implement idempotent apply for a minimal stateless test stack.
+
+**Acceptance:** repeated unchanged plan/apply produces no unnecessary changes; destructive actions require explicit confirmation.
+
+## M4 — Deployment state and verification
+
+- Record applied configuration revision and lock.
+- Implement status and drift reporting.
+- Add container, network, volume and health verification.
+- Add structured logging and secret redaction.
+
+**Acceptance:** deployment state can be inspected and discrepancies are reported without changing desired configuration.
+
+## M5 — First application integration: PrestaShop
+
+- Retrieve pinned upstream distribution.
+- Verify checksum/signature where available.
+- Define PHP/database compatibility.
+- Build immutable application artifact.
+- Record build provenance.
+- Implement application-level health checks.
+
+**Acceptance:** same locked inputs and customisation revision produce equivalent artifact output to the extent supported by the build toolchain; provenance is complete.
+
+## M6 — Project customisation and development workspace
+
+- Create Docker-based development workspace.
+- Implement baseline tracking and `shopstack changes`.
+- Implement capture proposals and classification review.
+- Store new files and upstream patches in per-project customisation repository.
+- Exclude runtime data, secrets, caches and logs.
+
+**Acceptance:** capture is reviewable, does not commit automatically, and produces a clean Git diff.
+
+## M7 — Patch reconciliation
+
+- Add patch metadata and deterministic ordering.
+- Implement upstream baseline updates and three-way reconciliation.
+- Detect and report conflicts.
+- Block production builds with unresolved conflicts.
+
+**Acceptance:** clean patches apply; conflicts are visible and cannot be silently ignored.
+
+## M8 — TLS and certificate lifecycle
+
+- Integrate Let's Encrypt issuance.
+- Implement configured HTTP-01 challenge flow.
+- Add DNS-01 provider interface and at least one supported provider when selected.
+- Implement renewal, validation, deployment and proxy reload.
+- Add expiry/renewal monitoring.
+
+**Acceptance:** test/staging certificates can be issued and renewed automatically; failed renewal does not replace a valid certificate.
+
+## M9 — Backup and restore
+
+- Validate Restic as common backup engine.
+- Implement Google Drive destination through rclone.
+- Implement remote Linux SFTP destination.
+- Add schedules, retention, encryption, verification and reporting.
+- Define manifest and restore plan.
+- Implement guarded restore using exact recorded versions.
+
+**Acceptance:** backup can be verified and restored in a disposable environment without silent upgrades.
+
+## M10 — Multi-project hardening and release
+
+- Support multiple projects and independent configuration/customisation repositories.
+- Add resource isolation and permissions.
+- Add failure recovery and interrupted-operation handling.
+- Add integration/security tests and operational documentation.
+- Define release/versioning policy and compatibility support policy.
+
+**Acceptance:** at least two independent projects can be validated, planned, deployed, verified, backed up and restored without configuration leakage.
+
+## Progress tracking
+
+Update each milestone with status, PR/commit references, test evidence, known limitations and follow-up work. Do not mark a milestone complete without its acceptance criteria being met.

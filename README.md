@@ -1,0 +1,27 @@
+# Shopstack
+
+Shopstack is a declarative, reproducible infrastructure and application deployment framework. It is intended to support multiple independently configured projects, initially focusing on e-commerce applications such as PrestaShop, with room for WooCommerce, Magento and other application types.
+
+## Documentation
+
+- [Architecture](ARCHITECTURE.md) — enduring system structure and runtime behaviour.
+- [Requirements specification](SPECIFICATION.md) — functional and non-functional requirements.
+- [Implementation plan](IMPLEMENTATION_PLAN.md) — phased delivery roadmap.
+- [Architecture decisions](DECISIONS.md) — decisions and rationale.
+- [Operations guide](OPERATIONS.md) — deployment, backup, restoration and maintenance.
+- [Agent instructions](AGENTS.md) — rules for contributors and coding agents.
+
+## Design principles
+
+1. Git is the source of truth for non-secret desired configuration.
+2. Desired configuration, secrets, generated state and runtime data are separate.
+3. Deployments are declarative, planned, reviewable and idempotent.
+4. Production deployments use pinned, recorded component versions and immutable image references wherever possible.
+5. Restores reproduce the versions recorded in the backup/deployment manifest; they do not silently upgrade.
+6. Destructive actions require explicit safeguards and confirmation.
+7. Application integrations and infrastructure providers are modular.
+8. The Shopstack runtime itself is executed in a Docker-controlled Python environment; the host does not need Python installed.
+
+## Status
+
+This documentation describes the intended initial architecture. It does not imply that the corresponding functionality has been implemented. Implementation progress belongs in `IMPLEMENTATION_PLAN.md` and release history.

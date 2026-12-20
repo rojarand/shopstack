@@ -1,0 +1,69 @@
+# Shopstack Architecture Decisions
+
+This file records durable decisions and their rationale. Superseded decisions should remain visible with a status and replacement reference.
+
+## ADR-001 — Project and framework name
+
+**Status:** Accepted  
+**Decision:** The project, repository, Python package and CLI are named `shopstack`.  
+**Rationale:** The name is not tied to PrestaShop or PHP and can cover multiple shop/application integrations.
+
+## ADR-002 — General-purpose framework
+
+**Status:** Accepted  
+**Decision:** Shopstack is an application-agnostic framework with application-specific integrations. PrestaShop is the initial integration; future candidates include WooCommerce and Magento.  
+**Rationale:** Avoid coupling infrastructure lifecycle and configuration to one application.
+
+## ADR-003 — Python implementation
+
+**Status:** Accepted  
+**Decision:** Implement the framework in Python.  
+**Rationale:** Python provides a practical ecosystem for CLI tools, configuration schemas, orchestration and testing.
+
+## ADR-004 — Docker-controlled Python runtime
+
+**Status:** Accepted  
+**Decision:** Run Shopstack inside a versioned Docker execution environment; do not require Python on the host.  
+**Rationale:** Reproducible execution and consistent developer/CI/operator environments. The Python version is independent of application PHP versions.
+
+## ADR-005 — Initial infrastructure backend
+
+**Status:** Accepted  
+**Decision:** Docker Compose is the only initial infrastructure backend.  
+**Rationale:** Keep the first implementation focused while preserving a provider boundary for future backends.
+
+## ADR-006 — Per-project customisation repositories
+
+**Status:** Accepted  
+**Decision:** Each shop/project has a separate customisation repository containing only deltas from upstream application source.  
+**Rationale:** Isolate project-specific changes and avoid maintaining full upstream forks.
+
+## ADR-007 — Customisation capture workflow
+
+**Status:** Accepted  
+**Decision:** Use hybrid capture: automatic change detection and classification suggestions, followed by manual review and approval. Never commit automatically.  
+**Rationale:** Reduce repetitive work without allowing accidental or unreviewed source changes.
+
+## ADR-008 — Backup destinations
+
+**Status:** Accepted  
+**Decision:** Initial backup destinations are Google Drive and a remote Linux disk/host accessed securely.  
+**Rationale:** Provide an off-host cloud destination and an independently administered remote storage destination.
+
+## ADR-009 — Backup engine candidate
+
+**Status:** Proposed  
+**Decision:** Evaluate Restic as the common backup engine, using rclone for Google Drive and SFTP for remote Linux storage.  
+**Rationale:** One repository/verification/encryption model across destinations. Confirm operational suitability before committing implementation.
+
+## ADR-010 — Let's Encrypt lifecycle
+
+**Status:** Accepted  
+**Decision:** Shopstack manages Let's Encrypt issuance and automatic renewal, with safe deployment and reload of renewed certificates.  
+**Rationale:** TLS should be a standard automated infrastructure capability rather than a manual per-server task.
+
+## ADR-011 — Documentation separation
+
+**Status:** Accepted  
+**Decision:** Keep architecture, requirements, implementation plan, decisions and operations documentation in separate files.  
+**Rationale:** Architecture and requirements describe the system; milestones record delivery history and should not become the architecture.
