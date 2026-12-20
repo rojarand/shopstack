@@ -131,3 +131,38 @@ def test_provider_apply_runs_commands_and_reports_failures(tmp_path: Path) -> No
     applied = provider.apply(plan)
     assert applied == [results[0]]
     assert "up" in results[0]
+
+
+def test_apply_commands_include_env_file(tmp_path: Path) -> None:
+    compose_file = tmp_path / "compose.yaml"
+    env_file = tmp_path / "secrets.env"
+    plan = Plan(actions=[Action(service="db", kind=ActionKind.CREATE, detail="")])
+
+    commands = apply_commands(compose_file, "org/shop", plan, env_file=env_file)
+
+    assert commands[0][:4] == ["docker", "compose", "--env-file", str(env_file)]
+
+
+def test_observe_all_includes_all_flag(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        return _completed(stdout="")
+
+    provider = DockerComposeProvider(tmp_path / "compose.yaml", "org/shop", runner=runner)
+    provider.observe(all=True)
+
+    assert "--all" in calls[0]
+
+
+def test_verify_volumes_and_networks(tmp_path: Path) -> None:
+    def runner(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        if "volume" in argv:
+            return _completed()
+        return _completed(stderr="not found\n", code=1)
+
+    provider = DockerComposeProvider(tmp_path / "compose.yaml", "org/shop", runner=runner)
+
+    assert provider.verify_volumes(["v1"]) == {"v1": True}
+    assert provider.verify_networks(["n1"]) == {"n1": False}

@@ -107,3 +107,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Shopstack ships a host-side POSIX shell bootstrap (`bin/shopstack` launcher and `scripts/install-docker.sh`) that detects a missing Docker Engine or Compose v2 plugin, installs them idempotently through the host package manager, builds the pinned runtime image, and then runs the CLI inside the container. The bootstrap does not require Python on the host.
 
 **Rationale:** Docker is Shopstack's execution prerequisite and is installed by Shopstack itself rather than treated as a separately provisioned dependency. A shell bootstrap resolves the ordering constraint (the containerized CLI cannot install its own host daemon) while preserving the no-host-Python rule. Installation is idempotent and requires explicit root privileges.
+
+## ADR-017 - Deployment state and drift detection
+
+**Status:** Accepted
+
+**Decision:** Record applied deployment state (project, platform, config revision, lock digest, per-service image/config digest and resource identifiers) as deterministic JSON in a state directory separate from desired configuration, together with the applied Compose file. `shopstack status` compares recorded state against live state and reports drift; `shopstack verify` checks container running state, volumes and networks, both without changing desired configuration.
+
+**Rationale:** Recording what was applied makes discrepancies observable and auditable, and keeping generated state in a gitignored directory preserves the separation between desired configuration and generated state.

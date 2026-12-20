@@ -73,3 +73,43 @@ Options:
 - `apply --auto-approve` - confirm destructive actions non-interactively after review.
 
 Plan and apply observe live state through the Docker daemon; without a reachable Docker daemon they fail safely with an actionable error rather than assuming an empty environment.
+
+## Deployment state
+
+After a successful apply, Shopstack records the applied deployment state in a state directory (default `<root>/.shopstack-state`, gitignored), separate from desired configuration:
+
+```text
+<state-dir>/<organisation>/<project>/
+  state.json     # recorded deployment state
+  compose.yaml   # the Compose file that was applied
+```
+
+`state.json` records the project identity, platform, Shopstack version, configuration Git revision, lock SHA-256, applied timestamp, per-service image and configuration digest, and the resolved resource identifiers (Docker volumes and networks). The recorded Compose file lets later commands observe exactly the resources Shopstack manages. State is written atomically and never overwrites desired configuration.
+
+## Status and drift
+
+`shopstack status` reads the recorded state and compares it against live state:
+
+```sh
+docker compose run --rm dev shopstack status examples/config --project example-shop
+```
+
+Discrepancies are reported as drift: `missing`, `unmanaged`, `image-changed`, `config-changed`, `not-running` or `unknown`. Drift is reported without changing anything; a clean deployment reports `status: clean` (exit 0) and any drift reports `status: drifted` (exit 1).
+
+## Verification
+
+`shopstack verify` checks container running state, configuration match, named volumes and networks:
+
+```sh
+docker compose run --rm dev shopstack verify examples/config --project example-shop
+```
+
+It reports each service, volume and network, ending in `verification: healthy` (exit 0) or `verification: failed` (exit 1). Verification is read-only and never mutates the deployment.
+
+## Secrets at apply time
+
+The generated Compose file references secrets as `${SECRET_NAME}` placeholders and never contains secret values. At apply time, when a project `secrets.env` file exists, Shopstack passes it to `docker compose --env-file` so the placeholders are interpolated without placing secret values in the command line or logs.
+
+## Structured logging and redaction
+
+`shopstack.logging` provides `redact()` and a `StructuredLogger` (JSON lines) as defensive primitives. Shopstack never places secret values into output, errors or logs; redaction masks any value that slips through.

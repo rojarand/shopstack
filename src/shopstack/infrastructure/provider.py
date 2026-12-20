@@ -45,10 +45,15 @@ def apply_commands(
     compose_file: Path,
     project_name: str,
     plan: Plan,
+    *,
+    env_file: Path | None = None,
 ) -> list[list[str]]:
     """Translate a plan into ordered ``docker compose`` commands."""
     commands: list[list[str]] = []
-    base = ["docker", "compose", "-f", str(compose_file), "-p", project_name]
+    base = ["docker", "compose"]
+    if env_file is not None:
+        base.extend(["--env-file", str(env_file)])
+    base.extend(["-f", str(compose_file), "-p", project_name])
 
     for action in plan.actions:
         if action.kind == ActionKind.NOOP:
@@ -74,21 +79,22 @@ class DockerComposeProvider:
     compose_file: Path
     project_name: str
     runner: Runner = _subprocess_runner
+    env_file: Path | None = None
 
-    def observe(self) -> ObservedStack:
-        completed = self.runner(
-            [
-                "docker",
-                "compose",
-                "-f",
-                str(self.compose_file),
-                "-p",
-                self.project_name,
-                "ps",
-                "--format",
-                "json",
-            ]
-        )
+    def observe(self, *, all: bool = False) -> ObservedStack:
+        argv: list[str] = [
+            "docker",
+            "compose",
+            "-f",
+            str(self.compose_file),
+            "-p",
+            self.project_name,
+            "ps",
+        ]
+        if all:
+            argv.append("--all")
+        argv.extend(["--format", "json"])
+        completed = self.runner(argv)
         if completed.returncode != 0:
             detail = (completed.stderr or "").strip() or "docker compose ps failed"
             raise ObserveError(f"cannot observe state: {detail}")
@@ -127,10 +133,31 @@ class DockerComposeProvider:
 
         return ObservedStack(services=services)
 
+    def verify_volumes(self, names: Sequence[str]) -> dict[str, bool]:
+        """Return whether each named Docker volume exists."""
+        result: dict[str, bool] = {}
+        for name in names:
+            completed = self.runner(["docker", "volume", "inspect", name])
+            result[name] = completed.returncode == 0
+        return result
+
+    def verify_networks(self, names: Sequence[str]) -> dict[str, bool]:
+        """Return whether each named Docker network exists."""
+        result: dict[str, bool] = {}
+        for name in names:
+            completed = self.runner(["docker", "network", "inspect", name])
+            result[name] = completed.returncode == 0
+        return result
+
     def apply(self, plan: Plan) -> list[str]:
         """Apply a plan and return the commands that were executed."""
         results: list[str] = []
-        for command in apply_commands(self.compose_file, self.project_name, plan):
+        for command in apply_commands(
+            self.compose_file,
+            self.project_name,
+            plan,
+            env_file=self.env_file,
+        ):
             completed = self.runner(command)
             if completed.returncode != 0:
                 detail = (completed.stderr or "").strip() or "command failed"

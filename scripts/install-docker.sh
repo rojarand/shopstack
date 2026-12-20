@@ -57,6 +57,13 @@ else
     echo "warning: systemctl not found; start the Docker daemon manually." >&2
 fi
 
+# Add the invoking user to the docker group so the daemon socket is reachable
+# without root. The group takes effect on the user's next login/shell.
+if [ -n "${SUDO_USER:-}" ]; then
+    usermod -aG docker "$SUDO_USER"
+    echo "note: user '$SUDO_USER' was added to the docker group; re-login to use docker without sudo."
+fi
+
 docker --version
 docker compose version
 if ! docker info >/dev/null 2>&1; then

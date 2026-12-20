@@ -11,7 +11,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from shopstack import __version__
-from shopstack.config import ConfigurationError, ResolvedConfiguration, load_configuration
+from shopstack.config import (
+    ConfigurationError,
+    LoadedConfiguration,
+    ResolvedConfiguration,
+    load_configuration,
+)
 from shopstack.infrastructure import (
     DesiredStack,
     DockerComposeProvider,
@@ -23,6 +28,16 @@ from shopstack.infrastructure import (
     render_stack,
     require_approval,
 )
+from shopstack.state import (
+    DeploymentState,
+    DriftEntry,
+    StateError,
+    StateStore,
+    VerificationReport,
+    compare_state,
+    record_deployment_state,
+    verify_state,
+)
 from shopstack.versioning import (
     VersioningError,
     load_compatibility_catalog,
@@ -33,6 +48,8 @@ from shopstack.versioning import (
     validate_lock_target,
     write_lock,
 )
+
+_CLI_ERRORS = (ConfigurationError, VersioningError, InfrastructureError, StateError)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -143,6 +160,34 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Confirm destructive actions without an interactive prompt.",
             )
+            subparser.add_argument(
+                "--state-dir",
+                type=Path,
+                help="State directory (default: <root>/.shopstack-state).",
+            )
+
+    for command_name, help_text in (
+        ("status", "Inspect recorded deployment state and report drift."),
+        ("verify", "Verify containers, volumes, networks and health."),
+    ):
+        subparser = subparsers.add_parser(command_name, help=help_text)
+        subparser.add_argument(
+            "root",
+            nargs="?",
+            default=Path("."),
+            type=Path,
+            help="Configuration repository root (default: current directory).",
+        )
+        subparser.add_argument(
+            "--project",
+            dest="project_id",
+            help="Project identifier. Required when the repository has multiple projects.",
+        )
+        subparser.add_argument(
+            "--state-dir",
+            type=Path,
+            help="State directory (default: <root>/.shopstack-state).",
+        )
 
     return parser
 
@@ -157,7 +202,7 @@ def _print_versioning_error(exc: VersioningError) -> None:
         print(f"error: {message}", file=sys.stderr)
 
 
-def _print_infrastructure_error(exc: BaseException) -> None:
+def _print_error(exc: BaseException) -> None:
     if isinstance(exc, ConfigurationError):
         _print_configuration_error(exc)
     elif isinstance(exc, VersioningError):
@@ -166,7 +211,7 @@ def _print_infrastructure_error(exc: BaseException) -> None:
         print(f"error: {exc}", file=sys.stderr)
 
 
-def _load_single_config(root: Path, project_id: str | None) -> ResolvedConfiguration:
+def _load_single(root: Path, project_id: str | None) -> LoadedConfiguration:
     loaded = load_configuration(root, project_id=project_id)
     if len(loaded) != 1:
         available = ", ".join(item.config.project_id for item in loaded)
@@ -174,7 +219,11 @@ def _load_single_config(root: Path, project_id: str | None) -> ResolvedConfigura
             "command requires exactly one project; specify --project "
             f"(available projects: {available})"
         )
-    return loaded[0].config
+    return loaded[0]
+
+
+def _load_single_config(root: Path, project_id: str | None) -> ResolvedConfiguration:
+    return _load_single(root, project_id).config
 
 
 def _detect_shopstack_revision() -> str:
@@ -193,6 +242,70 @@ def _detect_shopstack_revision() -> str:
         return "unknown"
     revision = result.stdout.strip()
     return revision if result.returncode == 0 and revision else "unknown"
+
+
+def _detect_config_revision(root: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    revision = result.stdout.strip()
+    return revision if result.returncode == 0 and revision else "unknown"
+
+
+def _state_dir(args: argparse.Namespace) -> Path:
+    configured = getattr(args, "state_dir", None)
+    if configured is not None:
+        return Path(configured)
+    return Path(args.root) / ".shopstack-state"
+
+
+def _write_temp_compose(yaml_text: str) -> Path:
+    fd, name = tempfile.mkstemp(prefix="shopstack-state-", suffix=".yaml")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(yaml_text)
+    return Path(name)
+
+
+def _print_status(state: DeploymentState, drift: list[DriftEntry]) -> None:
+    print(f"project: {state.project}")
+    print(f"platform: {state.platform}")
+    print(f"applied at: {state.applied_at}")
+    print(f"config revision: {state.config_revision}")
+    print(f"lock: {state.lock_sha256}")
+    print(f"services ({len(state.services)}):")
+    for name in sorted(state.services):
+        service = state.services[name]
+        stateful = " (stateful)" if service.stateful else ""
+        print(f"  {name}{stateful}")
+    if drift:
+        print("drift:")
+        for entry in drift:
+            print(f"  {entry.service:<16} {entry.kind.value:<14} {entry.detail}")
+    else:
+        print("drift: none")
+    print(f"status: {'drifted' if drift else 'clean'}")
+
+
+def _print_verify_report(report: VerificationReport) -> None:
+    for service in report.services:
+        ok = service.running and service.matches
+        mark = "ok" if ok else "FAIL"
+        drift = f" ({service.drift.value})" if service.drift else ""
+        print(f"  {service.name:<16} {service.status:<12} {mark}{drift}")
+    print("volumes:")
+    for name in sorted(report.volumes):
+        print(f"  {name}: {'present' if report.volumes[name] else 'MISSING'}")
+    print("networks:")
+    for name in sorted(report.networks):
+        print(f"  {name}: {'present' if report.networks[name] else 'MISSING'}")
+    print(f"verification: {'healthy' if report.healthy else 'failed'}")
 
 
 def _run_validate(args: argparse.Namespace) -> int:
@@ -319,8 +432,8 @@ def _run_plan(args: argparse.Namespace) -> int:
             if args.compose_file is None:
                 compose_file.unlink(missing_ok=True)
         plan = plan_stack(stack, observed)
-    except (ConfigurationError, VersioningError, InfrastructureError) as exc:
-        _print_infrastructure_error(exc)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
         return 1
 
     _print_plan(stack, plan)
@@ -329,7 +442,8 @@ def _run_plan(args: argparse.Namespace) -> int:
 
 def _run_apply(args: argparse.Namespace) -> int:
     try:
-        configuration = _load_single_config(args.root, args.project_id)
+        loaded = _load_single(args.root, args.project_id)
+        configuration = loaded.config
         lock = validate_lock_target(
             load_lock(args.lock),
             organisation_id=configuration.organisation_id,
@@ -337,8 +451,14 @@ def _run_apply(args: argparse.Namespace) -> int:
             platform=args.platform,
         )
         stack = render_stack(configuration, lock)
+        yaml_text = compose_yaml(compose_document(stack))
         compose_file = _write_compose_file(stack, args.compose_file)
-        provider = DockerComposeProvider(compose_file, project_name=stack.compose_project_name)
+        env_file = loaded.secret_file.path if loaded.secret_file is not None else None
+        provider = DockerComposeProvider(
+            compose_file,
+            project_name=stack.compose_project_name,
+            env_file=env_file,
+        )
         try:
             observed = provider.observe()
             plan = plan_stack(stack, observed)
@@ -351,14 +471,88 @@ def _run_apply(args: argparse.Namespace) -> int:
         finally:
             if args.compose_file is None:
                 compose_file.unlink(missing_ok=True)
-    except (ConfigurationError, VersioningError, InfrastructureError) as exc:
-        _print_infrastructure_error(exc)
+
+        state = record_deployment_state(
+            stack,
+            lock,
+            config_revision=_detect_config_revision(args.root),
+        )
+        state_dir = StateStore(_state_dir(args)).save(
+            configuration.organisation_id,
+            configuration.project_id,
+            state,
+            yaml_text,
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
         return 1
 
     for result in results:
         print(f"applied: {result}")
+    print(f"state recorded: {state_dir}")
     print("apply complete")
     return 0
+
+
+def _run_status(args: argparse.Namespace) -> int:
+    try:
+        configuration = _load_single_config(args.root, args.project_id)
+        store = StateStore(_state_dir(args))
+        state = store.load(configuration.organisation_id, configuration.project_id)
+        if state is None:
+            print(
+                f"no recorded deployment for "
+                f"{configuration.organisation_id}/{configuration.project_id}"
+            )
+            return 0
+        compose_text = store.load_compose(configuration.organisation_id, configuration.project_id)
+        if compose_text is None:
+            raise StateError("recorded compose file is missing")
+        compose_file = _write_temp_compose(compose_text)
+        provider = DockerComposeProvider(compose_file, project_name=state.compose_project_name)
+        try:
+            observed = provider.observe(all=True)
+        finally:
+            compose_file.unlink(missing_ok=True)
+        drift = compare_state(state, observed)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    _print_status(state, drift)
+    return 1 if drift else 0
+
+
+def _run_verify(args: argparse.Namespace) -> int:
+    try:
+        configuration = _load_single_config(args.root, args.project_id)
+        store = StateStore(_state_dir(args))
+        state = store.load(configuration.organisation_id, configuration.project_id)
+        if state is None:
+            raise StateError(
+                f"no recorded deployment for "
+                f"{configuration.organisation_id}/{configuration.project_id}"
+            )
+        compose_text = store.load_compose(configuration.organisation_id, configuration.project_id)
+        if compose_text is None:
+            raise StateError("recorded compose file is missing")
+        compose_file = _write_temp_compose(compose_text)
+        provider = DockerComposeProvider(compose_file, project_name=state.compose_project_name)
+        try:
+            observed = provider.observe(all=True)
+            volumes = provider.verify_volumes(state.volumes)
+            networks = provider.verify_networks(
+                [f"{state.compose_project_name}_default", *state.networks]
+            )
+        finally:
+            compose_file.unlink(missing_ok=True)
+        report = verify_state(state, observed, volumes=volumes, networks=networks)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    _print_verify_report(report)
+    return 0 if report.healthy else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -377,6 +571,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_plan(args)
     if args.command == "apply":
         return _run_apply(args)
+    if args.command == "status":
+        return _run_status(args)
+    if args.command == "verify":
+        return _run_verify(args)
 
     parser.error(f"unknown command: {args.command}")
     return 2

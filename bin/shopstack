@@ -2,9 +2,9 @@
 # Host-side Shopstack launcher.
 #
 # Installs Docker Engine and the Compose v2 plugin when they are missing, builds
-# the pinned Shopstack runtime image, then runs the CLI inside that image. This
-# is the primary way to invoke Shopstack on a host. A host Python installation
-# is not required.
+# the pinned Shopstack runtime image, then runs the CLI inside that image with
+# the repository and Docker socket mounted. A host Python installation is not
+# required.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -30,4 +30,12 @@ cd "$REPO_ROOT"
 
 docker compose build shopstack
 
-exec docker compose run --rm shopstack "$@"
+DOCKER_GID=$(getent group docker | cut -d: -f3)
+exec docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    --group-add "$DOCKER_GID" \
+    -v /var/run/docker.sock:/var/run/docker.sock \
+    -v "$REPO_ROOT:/workspace" \
+    -w /workspace \
+    shopstack:0.1.0 \
+    "$@"

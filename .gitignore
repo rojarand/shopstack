@@ -15,6 +15,9 @@ dist/
 build/
 *.egg-info/
 
+# Generated deployment state
+.shopstack-state/
+
 # Secrets and local environment files
 .env
 .env.*
