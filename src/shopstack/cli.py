@@ -17,12 +17,27 @@ from shopstack.application import (
     BuildError,
     build_artifact,
     check_http_health,
+    extract_distribution,
+    retrieve_archive,
 )
 from shopstack.config import (
     ConfigurationError,
     LoadedConfiguration,
     ResolvedConfiguration,
     load_configuration,
+)
+from shopstack.customisation import (
+    CaptureProposal,
+    ChangeReport,
+    CustomisationError,
+    Rename,
+    build_baseline_manifest,
+    build_proposal,
+    detect_changes,
+    load_baseline_manifest,
+    require_capture_approval,
+    write_baseline_manifest,
+    write_capture,
 )
 from shopstack.infrastructure import (
     DesiredStack,
@@ -63,6 +78,7 @@ _CLI_ERRORS = (
     InfrastructureError,
     StateError,
     ApplicationError,
+    CustomisationError,
 )
 
 
@@ -244,6 +260,73 @@ def build_parser() -> argparse.ArgumentParser:
         "--build-dir",
         type=Path,
         help="Build workspace directory (default: a temporary directory).",
+    )
+
+    workspace_parser = subparsers.add_parser(
+        "workspace",
+        help="Create a development workspace with the upstream baseline.",
+    )
+    workspace_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    workspace_parser.add_argument(
+        "--project",
+        dest="project_id",
+        help="Project identifier. Required when the repository has multiple projects.",
+    )
+    workspace_parser.add_argument(
+        "--lock",
+        required=True,
+        type=Path,
+        help="Existing deployment lock produced by `shopstack resolve`.",
+    )
+    workspace_parser.add_argument(
+        "--platform",
+        default="linux/amd64",
+        help="Target platform in OS/architecture form (default: linux/amd64).",
+    )
+    workspace_parser.add_argument(
+        "--workspace-dir",
+        required=True,
+        type=Path,
+        help="Workspace directory to create.",
+    )
+
+    changes_parser = subparsers.add_parser(
+        "changes",
+        help="Detect changes in a workspace relative to the upstream baseline.",
+    )
+    changes_parser.add_argument(
+        "--workspace-dir",
+        required=True,
+        type=Path,
+        help="Workspace directory.",
+    )
+
+    capture_parser = subparsers.add_parser(
+        "capture",
+        help="Review and write workspace changes into a customisation repository.",
+    )
+    capture_parser.add_argument(
+        "--workspace-dir",
+        required=True,
+        type=Path,
+        help="Workspace directory.",
+    )
+    capture_parser.add_argument(
+        "--customisation-dir",
+        required=True,
+        type=Path,
+        help="Customisation repository directory.",
+    )
+    capture_parser.add_argument(
+        "--approve",
+        action="store_true",
+        help="Approve the capture proposal without an interactive prompt.",
     )
 
     return parser
@@ -681,6 +764,157 @@ def _run_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_workspace(args: argparse.Namespace) -> int:
+    try:
+        loaded = _load_single(args.root, args.project_id)
+        configuration = loaded.config
+        lock = validate_lock_target(
+            load_lock(args.lock),
+            organisation_id=configuration.organisation_id,
+            project_id=configuration.project_id,
+            platform=args.platform,
+        )
+        catalog = load_compatibility_catalog()
+        application = lock.components.application
+        release = find_application_release(catalog.catalog, application.type, application.version)
+        if release is None or release.archive_url is None or release.archive_sha256 is None:
+            raise BuildError(
+                f"application '{application.type}' version "
+                f"'{application.version}' has no upstream distribution metadata"
+            )
+
+        workspace_dir = Path(args.workspace_dir)
+        if workspace_dir.exists() and any(workspace_dir.iterdir()):
+            raise CustomisationError(f"workspace directory is not empty: {workspace_dir}")
+
+        with tempfile.TemporaryDirectory(prefix="shopstack-workspace-") as tmp:
+            archive = retrieve_archive(
+                release.archive_url,
+                release.archive_sha256,
+                Path(tmp) / "release.zip",
+            )
+            context = Path(tmp) / "context"
+            extract_distribution(archive, context)
+            workspace_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(context, workspace_dir, dirs_exist_ok=True)
+            baseline_dir = workspace_dir / ".shopstack-baseline"
+            shutil.copytree(context, baseline_dir, dirs_exist_ok=True)
+
+        manifest = build_baseline_manifest(
+            baseline_dir,
+            application_type=application.type,
+            application_version=application.version,
+            upstream_sha256=release.archive_sha256,
+        )
+        write_baseline_manifest(workspace_dir, manifest)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    print(f"workspace: {workspace_dir}")
+    print(f"baseline: {application.type} {application.version} ({len(manifest.files)} files)")
+    return 0
+
+
+def _print_change_report(report: ChangeReport) -> None:
+    if report.empty:
+        print("no changes detected")
+        return
+    for rename in report.renames:
+        print(f"  renamed  {rename.old_path} -> {rename.new_path}")
+    for change in [*report.added, *report.modified, *report.deleted]:
+        print(f"  {change.kind.value:<9} {change.path}")
+
+
+def _run_changes(args: argparse.Namespace) -> int:
+    try:
+        workspace_dir = Path(args.workspace_dir)
+        baseline = load_baseline_manifest(workspace_dir)
+        report = detect_changes(workspace_dir, baseline)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    _print_change_report(report)
+    return 0
+
+
+def _print_capture_proposal(
+    proposal: CaptureProposal,
+    renames: list[Rename],
+) -> None:
+    for rename in renames:
+        print(f"  rename   {rename.old_path} -> {rename.new_path}")
+    for item in proposal.included:
+        print(f"  include  {item.classification.value:<9} {item.change.path}")
+    for item in proposal.excluded:
+        print(f"  exclude  {item.change.path:<40} ({item.reason})")
+
+
+def _interactive_capture_confirm() -> Callable[[CaptureProposal], bool] | None:
+    if not sys.stdin.isatty():
+        return None
+
+    def confirm(proposal: CaptureProposal) -> bool:
+        sys.stderr.write(f"Capture {len(proposal.included)} change(s)? [y/N] ")
+        sys.stderr.flush()
+        answer = sys.stdin.readline().strip().lower()
+        return answer in ("y", "yes")
+
+    return confirm
+
+
+def _print_git_status(customisation_dir: Path) -> None:
+    if (customisation_dir / ".git").exists():
+        result = subprocess.run(
+            ["git", "-C", str(customisation_dir), "status", "--short"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.stdout.strip():
+            print("git status (review and commit):")
+            print(result.stdout, end="")
+        else:
+            print("git status: clean")
+    else:
+        print("note: customisation directory is not a git repository; review and commit the diff")
+
+
+def _run_capture(args: argparse.Namespace) -> int:
+    try:
+        workspace_dir = Path(args.workspace_dir)
+        customisation_dir = Path(args.customisation_dir)
+        baseline = load_baseline_manifest(workspace_dir)
+        report = detect_changes(workspace_dir, baseline)
+        changes = [*report.added, *report.modified, *report.deleted]
+        proposal = build_proposal(changes)
+
+        _print_capture_proposal(proposal, report.renames)
+        require_capture_approval(
+            proposal,
+            auto_approve=args.approve,
+            confirm=_interactive_capture_confirm(),
+        )
+        metadata = write_capture(
+            proposal,
+            report.renames,
+            workspace_dir,
+            customisation_dir,
+            baseline,
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    print(
+        f"captured: {len(metadata.files)} file(s), "
+        f"{len(metadata.patches)} patch(es), {len(metadata.deletions)} deletion(s)"
+    )
+    _print_git_status(customisation_dir)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the Shopstack CLI and return the process exit code."""
     parser = build_parser()
@@ -703,6 +937,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_verify(args)
     if args.command == "build":
         return _run_build(args)
+    if args.command == "workspace":
+        return _run_workspace(args)
+    if args.command == "changes":
+        return _run_changes(args)
+    if args.command == "capture":
+        return _run_capture(args)
 
     parser.error(f"unknown command: {args.command}")
     return 2

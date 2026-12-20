@@ -123,3 +123,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Build the PrestaShop application as an immutable image by retrieving the pinned upstream archive, verifying its SHA-256, extracting it into a clean build context, layering it onto the locked PHP runtime image with a deterministic Dockerfile, and recording provenance (upstream URL/checksum, base image, artifact image/digest, customisation revision, tooling versions). The rendered application service uses the deterministic artifact image name, and health checks use an HTTP probe integrated into `shopstack verify`.
 
 **Rationale:** Immutable artifacts make the deployed application runtime reproducible and auditable, matching the upstream archive to its verified checksum and the recorded lock.
+
+## ADR-019 - Project customisation capture
+
+**Status:** Accepted
+
+**Decision:** Capture project customisations as deltas from a pinned upstream baseline. A development workspace holds the extracted baseline and a manifest of file digests; `shopstack changes` detects added/modified/deleted/renamed files; `shopstack capture` proposes classifications, excludes runtime/cache/upload/secret paths by default, and writes approved deltas (new files, unified patches, deletions) into a per-project customisation repository without committing.
+
+**Rationale:** Deltas keep customisation repositories small and reviewable, and never auto-committing keeps every captured change explicit and auditable.

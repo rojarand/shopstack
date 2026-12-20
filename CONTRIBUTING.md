@@ -21,6 +21,7 @@ The installer is idempotent and supports Debian/Ubuntu (apt), Fedora and the RHE
 - `src/shopstack/infrastructure/` - Docker Compose provider, planner and rendering.
 - `src/shopstack/state/` - deployment state recording, drift and verification.
 - `src/shopstack/application/` - application retrieval, artifact build and health checks.
+- `src/shopstack/customisation/` - development workspace, change detection and capture.
 - `tests/` - pytest test suite.
 - `Dockerfile` - pinned Python/uv runtime and development images.
 - `compose.yaml` - Docker Compose services used for development and CI.
