@@ -20,7 +20,7 @@ from shopstack.config.models import (
     ResolvedConfiguration,
     Settings,
 )
-from shopstack.config.secrets import SECRET_FILE_NAME, SecretFile, load_secret_file
+from shopstack.config.secrets import SECRET_FILE_NAME, SecretFile, resolve_secrets
 
 _IDENTIFIER_RE = re.compile(IDENTIFIER_PATTERN)
 
@@ -449,17 +449,10 @@ def _load_project(
 
     secret_path = project_dir / SECRET_FILE_NAME
     secret_file: SecretFile | None = None
-    if secret_path.exists() or secret_path.is_symlink():
-        secret_file = load_secret_file(
+    if secret_path.exists() or secret_path.is_symlink() or require_secrets:
+        secret_file = resolve_secrets(
             secret_path,
             (secret.name for secret in config.secrets),
-        )
-    elif require_secrets:
-        raise ConfigurationError(
-            Diagnostic(
-                source=secret_path,
-                message="required secret file is missing",
-            )
         )
 
     sources = [

@@ -72,6 +72,10 @@ id = "shop"
 name = "Example Shop"
 organisation = "org"
 domains = ["shop.example.com"]
+
+[[secrets]]
+name = "DATABASE_PASSWORD"
+purpose = "Database password"
 """.lstrip(),
         encoding="utf-8",
     )
@@ -79,4 +83,4 @@ domains = ["shop.example.com"]
     assert main(["validate", "--require-secrets", str(tmp_path)]) == 1
 
     captured = capsys.readouterr()
-    assert "required secret file is missing" in captured.err
+    assert "missing required secret 'DATABASE_PASSWORD'" in captured.err

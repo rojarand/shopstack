@@ -93,6 +93,32 @@ def test_resolve_cli_restore_mode_returns_existing_lock(
     assert restored == json.loads(lock_path.read_text(encoding="utf-8"))
 
 
+def test_resolve_cli_reports_write_errors_cleanly(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("i am a file", encoding="utf-8")
+    output = blocker / "lock.json"
+
+    assert (
+        main(
+            [
+                "resolve",
+                str(EXAMPLES_ROOT),
+                "--project",
+                "example-shop",
+                "--output",
+                str(output),
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "error: cannot write lock" in captured.err
+
+
 def test_resolve_cli_reports_errors_to_stderr(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

@@ -119,7 +119,16 @@ Secret names, purposes and templates are version-controlled. Secret values are n
 - Every declared project secret must be present and non-empty. Undeclared secret names are rejected.
 - Diagnostics, exceptions and command output never include secret values.
 
-`.gitignore` excludes `secrets.env`, `*.secrets.env`, `*.secrets.toml` and local `.env` files while keeping `.example` templates tracked. Environment-variable secret resolution will use the same declared secret names when the secret resolution layer is implemented.
+### Environment-variable secrets
+
+Declared secrets may also be supplied through environment variables named exactly after the secret name (for example `DATABASE_PASSWORD`). Resolution precedence is:
+
+1. the project `secrets.env` file, when present;
+2. the environment variable of the same name.
+
+A value supplied in the file takes precedence over the environment. An empty value is an error regardless of source. With `--require-secrets` and no `secrets.env` file, all declared secrets are resolved from the environment; any missing or empty secret is reported without printing values.
+
+`.gitignore` excludes `secrets.env`, `*.secrets.env`, `*.secrets.toml` and local `.env` files while keeping `.example` templates tracked.
 
 ## Validation
 

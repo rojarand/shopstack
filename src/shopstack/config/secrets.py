@@ -5,6 +5,7 @@ Secret values are intentionally never included in diagnostics, exceptions or rep
 
 from __future__ import annotations
 
+import os
 import re
 import stat
 from collections.abc import Iterable, Mapping
@@ -121,12 +122,9 @@ def _is_valid_secret_name(name: str) -> bool:
     return re.fullmatch(SECRET_NAME_PATTERN, name) is not None
 
 
-def load_secret_file(path: Path, required_names: Iterable[str]) -> SecretFile:
-    """Load and validate a project secret file without exposing values."""
-    check_secret_file_permissions(path)
-
+def _read_secret_text(path: Path) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         reason = exc.strerror if isinstance(exc, OSError) else "file is not valid UTF-8"
         raise ConfigurationError(
@@ -136,26 +134,72 @@ def load_secret_file(path: Path, required_names: Iterable[str]) -> SecretFile:
             )
         ) from exc
 
-    values, diagnostics = _parse_secret_file(path, text)
-    required = set(required_names)
-    provided = set(values)
 
-    for missing_name in sorted(required - provided):
-        diagnostics.append(
-            Diagnostic(message=f"missing required secret '{missing_name}'", source=path)
-        )
-    for extra_name in sorted(provided - required):
+def resolve_secrets(
+    path: Path,
+    required_names: Iterable[str],
+    environment: Mapping[str, str] | None = None,
+) -> SecretFile:
+    """Resolve declared secrets from the project secret file and environment.
+
+    The project secret file, when present, is validated for permissions and
+    content. Environment variables named exactly after a declared secret supply
+    values for secrets that are absent from the file. File values take
+    precedence over environment values. Secret values are never included in
+    diagnostics.
+    """
+    env = dict(os.environ if environment is None else environment)
+    required = set(required_names)
+    diagnostics: list[Diagnostic] = []
+
+    file_values: dict[str, str] = {}
+    if path.exists() or path.is_symlink():
+        check_secret_file_permissions(path)
+        file_values, parse_diagnostics = _parse_secret_file(path, _read_secret_text(path))
+        diagnostics.extend(parse_diagnostics)
+
+    resolved: dict[str, str] = {}
+    for name in sorted(required):
+        if name in file_values:
+            value = file_values[name]
+            if value == "":
+                diagnostics.append(Diagnostic(message=f"secret '{name}' is empty", source=path))
+            else:
+                resolved[name] = value
+        elif name in env:
+            value = env[name]
+            if value == "":
+                diagnostics.append(
+                    Diagnostic(message=f"secret '{name}' is empty in the environment", source=path)
+                )
+            else:
+                resolved[name] = value
+        else:
+            diagnostics.append(
+                Diagnostic(
+                    message=(
+                        f"missing required secret '{name}'; provide it in "
+                        f"{SECRET_FILE_NAME} or the environment"
+                    ),
+                    source=path,
+                )
+            )
+
+    for extra_name in sorted(set(file_values) - required):
         diagnostics.append(
             Diagnostic(
                 message=f"secret '{extra_name}' is not declared in project configuration",
                 source=path,
             )
         )
-    for secret_name in sorted(provided & required):
-        if values[secret_name] == "":
-            diagnostics.append(Diagnostic(message=f"secret '{secret_name}' is empty", source=path))
 
     if diagnostics:
         raise ConfigurationError(diagnostics)
 
-    return SecretFile(path, values)
+    return SecretFile(path, resolved)
+
+
+def load_secret_file(path: Path, required_names: Iterable[str]) -> SecretFile:
+    """Load and validate a project secret file without exposing values."""
+    check_secret_file_permissions(path)
+    return resolve_secrets(path, required_names, environment={})

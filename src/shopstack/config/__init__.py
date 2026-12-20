@@ -9,7 +9,7 @@ from shopstack.config.models import (
     ResolvedConfiguration,
     Settings,
 )
-from shopstack.config.secrets import SecretFile, load_secret_file
+from shopstack.config.secrets import SecretFile, load_secret_file, resolve_secrets
 
 __all__ = [
     "ConfigurationError",
@@ -23,4 +23,5 @@ __all__ = [
     "Settings",
     "load_configuration",
     "load_secret_file",
+    "resolve_secrets",
 ]

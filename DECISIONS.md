@@ -80,7 +80,7 @@ This file records durable decisions and their rationale. Superseded decisions sh
 
 **Status:** Accepted
 
-**Decision:** Store non-secret desired configuration in TOML with explicit `schema_version` values. Resolve in the deterministic order of built-in defaults, global defaults, organisation defaults and project settings, with recursive mapping merge and replacement of lists/scalars. Keep secrets in a separate project `secrets.env` file with restrictive permissions and never include secret values in diagnostics or output.
+**Decision:** Store non-secret desired configuration in TOML with explicit `schema_version` values. Resolve in the deterministic order of built-in defaults, global defaults, organisation defaults and project settings, with recursive mapping merge and replacement of lists/scalars. Keep secrets in a separate project `secrets.env` file with restrictive permissions, with environment variables named after declared secrets as an additional source (file values take precedence), and never include secret values in diagnostics or output.
 
 **Rationale:** Standard-library TOML parsing avoids parser ambiguity, strict schemas catch unknown or mistyped fields, and a fixed layer order makes shared defaults predictable without allowing generated state or secrets to mix into desired configuration.
 

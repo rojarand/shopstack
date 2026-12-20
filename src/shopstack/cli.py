@@ -179,7 +179,12 @@ def _run_resolve(args: argparse.Namespace) -> int:
         return 1
 
     if args.output is not None:
-        write_lock(lock, args.output)
+        try:
+            write_lock(lock, args.output)
+        except OSError as exc:
+            reason = exc.strerror or exc.__class__.__name__
+            print(f"error: cannot write lock to {args.output}: {reason}", file=sys.stderr)
+            return 1
     else:
         sys.stdout.write(serialize_lock(lock))
     return 0

@@ -152,14 +152,73 @@ purpose = "Database password"
     assert secret_value not in message
 
 
-def test_require_secrets_rejects_missing_file(tmp_path: Path) -> None:
-    _write_minimal_project(tmp_path)
+def test_require_secrets_rejects_missing_secret_values(tmp_path: Path) -> None:
+    _write_minimal_project(
+        tmp_path,
+        secrets_toml="""
+[[secrets]]
+name = "DATABASE_PASSWORD"
+purpose = "Database password"
+""",
+    )
 
     with pytest.raises(ConfigurationError) as exc_info:
         load_configuration(tmp_path, require_secrets=True)
 
     message = str(exc_info.value)
-    assert "required secret file is missing" in message
+    assert "missing required secret 'DATABASE_PASSWORD'" in message
+
+
+def test_environment_variables_supply_secrets_without_a_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_minimal_project(
+        tmp_path,
+        secrets_toml="""
+[[secrets]]
+name = "DATABASE_PASSWORD"
+purpose = "Database password"
+""",
+    )
+    secret_value = "from-environment"
+    monkeypatch.setenv("DATABASE_PASSWORD", secret_value)
+
+    loaded = load_configuration(tmp_path, require_secrets=True)
+
+    assert loaded[0].secret_file is not None
+    assert loaded[0].secret_file.get("DATABASE_PASSWORD") == secret_value
+    assert secret_value not in repr(loaded[0])
+
+
+def test_environment_variables_fill_missing_file_secrets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_dir = _write_minimal_project(
+        tmp_path,
+        secrets_toml="""
+[[secrets]]
+name = "DATABASE_PASSWORD"
+purpose = "Database password"
+
+[[secrets]]
+name = "API_TOKEN"
+purpose = "External API token"
+""",
+    )
+    _write_secret_file(
+        project_dir / "secrets.env",
+        "DATABASE_PASSWORD=from-file\n",
+        mode=0o600,
+    )
+    monkeypatch.setenv("API_TOKEN", "from-env")
+
+    loaded = load_configuration(tmp_path, require_secrets=True)
+
+    assert loaded[0].secret_file is not None
+    assert loaded[0].secret_file.get("DATABASE_PASSWORD") == "from-file"
+    assert loaded[0].secret_file.get("API_TOKEN") == "from-env"
 
 
 def test_secret_file_permission_check_uses_actual_mode(tmp_path: Path) -> None:
