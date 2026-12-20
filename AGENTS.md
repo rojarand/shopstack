@@ -2,7 +2,7 @@
 
 ## Before changing code
 
-1. Read `README.md`, `ARCHITECTURE.md`, `SPECIFICATION.md`, `IMPLEMENTATION_PLAN.md` and relevant entries in `DECISIONS.md`.
+1. Read `README.md`, `ARCHITECTURE.md`, `SPECIFICATION.md`, `IMPLEMENTATION_PLAN.md`, `CONTRIBUTING.md` and relevant entries in `DECISIONS.md`.
 2. Inspect the existing repository before proposing or applying changes.
 3. Identify the milestone and acceptance criteria being worked on.
 4. Do not assume a feature exists because it is described in documentation.
@@ -28,6 +28,7 @@
 
 - Shopstack is Python-based, but Python runs inside the pinned Docker execution environment.
 - Do not introduce a requirement for host Python.
+- Use the Docker Compose development commands documented in `CONTRIBUTING.md` for tests, linting and type checking.
 - Keep the framework runtime's Python version separate from application PHP versions.
 - Docker Compose is the only initial infrastructure backend.
 

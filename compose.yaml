@@ -1,0 +1,16 @@
+services:
+  shopstack:
+    build:
+      context: .
+      target: runtime
+    image: shopstack:0.1.0
+
+  dev:
+    build:
+      context: .
+      target: dev
+    image: shopstack-dev:0.1.0
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+    command: ["pytest"]

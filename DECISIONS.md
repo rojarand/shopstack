@@ -67,3 +67,11 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Status:** Accepted  
 **Decision:** Keep architecture, requirements, implementation plan, decisions and operations documentation in separate files.  
 **Rationale:** Architecture and requirements describe the system; milestones record delivery history and should not become the architecture.
+
+## ADR-012 - Python runtime and dependency lock policy
+
+**Status:** Accepted
+
+**Decision:** Pin the Shopstack execution image to Python 3.13.5 (`python:3.13.5-slim-bookworm`) and manage locked dependencies with `uv` (`uv.lock` committed; Docker and CI use `uv sync --frozen`). Direct dependencies and the `uv` tool version are pinned exactly.
+
+**Rationale:** Reproducible execution does not depend on host Python or floating package resolution. Python upgrades are deliberate, reviewable changes across the image, metadata, lock file and tests.
