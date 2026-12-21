@@ -25,6 +25,7 @@
 - Shopstack MUST be implemented in Python.
 - The Python runtime and Python dependencies MUST be controlled by a versioned Docker execution image.
 - A host Python installation MUST NOT be required.
+- Shopstack MUST provide a host-side bootstrap that installs Docker Engine and the Docker Compose v2 plugin when they are missing, without requiring a host Python installation.
 - The Python runtime version and dependency lock MUST be reproducible.
 - The initial infrastructure backend MUST be Docker Compose.
 

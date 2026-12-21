@@ -2,9 +2,23 @@
 
 **Status:** Initial operational policy. Exact commands and paths will be finalised as implementation progresses.
 
-## 1. Operating model
+## 1. Bootstrap
 
-Use the Shopstack CLI from its pinned Docker execution image. Do not install or rely on a host Python runtime.
+Shopstack installs its own execution prerequisites. Provide required secrets as environment variables (or in project `secrets.env` files) and run the installer once:
+
+```sh
+./bin/shopstack install
+```
+
+The launcher detects a missing or unusable Docker Engine/Compose v2 plugin, runs `scripts/install-docker.sh` (via `sudo` when not root), starts the Docker daemon if needed, adds the current user to the `docker` group, and builds the pinned runtime image. It is idempotent and safe to re-run. Unsupported distributions fail with an actionable error instead of being guessed. Subsequent commands run through the same launcher, for example `./bin/shopstack version`.
+
+Host environment variables for declared project secrets and known settings (`SHOPSTACK_REVISION`, `RESTIC_PASSWORD`, `RCLONE_CONFIG`, DNS credentials) are forwarded into the runtime container without being printed.
+
+Do not install or rely on a host Python runtime.
+
+## 2. Operating model
+
+Use the Shopstack CLI from its pinned Docker execution image via the `./bin/shopstack` launcher.
 
 Routine changes follow this sequence:
 
@@ -18,7 +32,7 @@ Routine changes follow this sequence:
 
 Never edit generated server-side files as a substitute for changing desired configuration in Git.
 
-## 2. Deployment safety
+## 3. Deployment safety
 
 - Review the target project and environment before applying.
 - Review all replacements and deletions.
@@ -28,7 +42,7 @@ Never edit generated server-side files as a substitute for changing desired conf
 - Preserve the previous deployment lock and artifact for rollback.
 - Do not silently upgrade during restore.
 
-## 3. Secrets
+## 4. Secrets
 
 - Keep project secret files outside Git and apply restrictive filesystem permissions.
 - Use environment variables only through controlled secret injection; avoid shell history and process-list exposure.
@@ -37,7 +51,7 @@ Never edit generated server-side files as a substitute for changing desired conf
 - Keep Google Drive, remote SSH/SFTP and DNS API credentials separate and least-privileged.
 - Back up required secret material only through encrypted backup procedures.
 
-## 4. TLS operations
+## 5. TLS operations
 
 Shopstack should issue certificates through Let's Encrypt and renew them automatically.
 
@@ -50,7 +64,7 @@ Operators should monitor:
 
 A renewal failure must alert operators while retaining the currently valid certificate. Do not overwrite a working certificate with an invalid or incomplete renewal result.
 
-## 5. Backup policy
+## 6. Backup policy
 
 Each project must declare:
 - one or more destinations;
@@ -69,7 +83,7 @@ Use a separate repository per project and preferably separate credentials/permis
 
 Backups must be encrypted. The backup manifest must include the deployment lock and exact component identifiers, but never secret values.
 
-## 6. Backup verification
+## 7. Backup verification
 
 A successful upload alone does not prove recoverability. Verification should include:
 - repository integrity checks;
@@ -80,7 +94,7 @@ A successful upload alone does not prove recoverability. Verification should inc
 
 Record verification date, result, backup identifier and any limitations.
 
-## 7. Restore procedure
+## 8. Restore procedure
 
 1. Select the intended backup and destination.
 2. Verify repository access and backup integrity.
@@ -95,7 +109,7 @@ Record verification date, result, backup identifier and any limitations.
 
 If a required version is unavailable or incompatible, stop and report it. Do not substitute a newer version automatically.
 
-## 8. Incident handling
+## 9. Incident handling
 
 For a failed deployment or restore:
 - preserve logs and plan output after secret redaction;
@@ -105,6 +119,6 @@ For a failed deployment or restore:
 - use the last known-good artifact/lock where appropriate;
 - document root cause and recovery actions.
 
-## 9. Operational records
+## 10. Operational records
 
 Retain deployment and backup manifests, verification results, failure reports and relevant audit events according to a documented retention policy. These records must not contain secret values.

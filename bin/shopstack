@@ -1,0 +1,129 @@
+#!/bin/sh
+# Host-side Shopstack launcher.
+#
+# Installs Docker Engine and the Compose v2 plugin when they are missing,
+# ensures the Docker daemon is usable, builds the pinned Shopstack runtime
+# image, then runs the CLI inside that image with the repository and Docker
+# socket mounted. A host Python installation is not required.
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+INSTALLER="$REPO_ROOT/scripts/install-docker.sh"
+
+if ! command -v docker >/dev/null 2>&1 \
+    || ! docker compose version >/dev/null 2>&1 \
+    || ! docker info >/dev/null 2>&1; then
+    echo "Docker is missing or not usable; preparing it..." >&2
+    if [ "$(id -u)" -eq 0 ]; then
+        "$INSTALLER"
+    else
+        sudo "$INSTALLER"
+    fi
+fi
+
+# A newly added docker group membership does not apply to the current shell.
+# In that case use sudo for this invocation; subsequent logins work directly.
+USE_SUDO=0
+if ! docker info >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ]; then
+    USE_SUDO=1
+fi
+
+run_docker() {
+    if [ "$USE_SUDO" -eq 1 ]; then
+        sudo docker "$@"
+    else
+        docker "$@"
+    fi
+}
+
+cd "$REPO_ROOT"
+
+run_docker compose build shopstack
+
+if [ "${1:-}" = "install" ]; then
+    echo "Shopstack is installed and ready."
+    echo "Run commands with: ./bin/shopstack <command>"
+    exit 0
+fi
+
+# Forward host environment variables for declared project secrets and known
+# runtime settings into the container, without listing or printing values.
+SECRET_NAMES=""
+if command -v find >/dev/null 2>&1; then
+    SECRET_NAMES=$(find "$REPO_ROOT" -name project.toml -type f \
+        -not -path '*/.git/*' \
+        -not -path '*/.venv/*' \
+        -not -path '*/.shopstack-state/*' \
+        -print 2>/dev/null | while IFS= read -r project_file; do
+            awk '
+                FNR == 1 { in_secrets = 0 }
+                /^\[\[secrets\]\]/ { in_secrets = 1; next }
+                /^\[/ { in_secrets = 0 }
+                in_secrets && /^[[:space:]]*name[[:space:]]*=/ {
+                    line = $0
+                    sub(/^[^"]*"/, "", line)
+                    sub(/".*$/, "", line)
+                    print line
+                }
+            ' "$project_file"
+        done | sort -u)
+fi
+
+ENV_FLAGS=""
+add_env_name() {
+    name=$1
+    case "$name" in
+        [A-Z]*) ;;
+        *) return 0 ;;
+    esac
+    case "$name" in
+        *[!A-Z0-9_]*) return 0 ;;
+    esac
+    case " $ENV_FLAGS " in
+        *" -e $name "*) return 0 ;;
+    esac
+    if printenv "$name" >/dev/null 2>&1; then
+        ENV_FLAGS="$ENV_FLAGS -e $name"
+    fi
+}
+
+for name in \
+    SHOPSTACK_REVISION \
+    RESTIC_PASSWORD \
+    RCLONE_CONFIG \
+    AWS_ACCESS_KEY_ID \
+    AWS_SECRET_ACCESS_KEY \
+    CLOUDFLARE_DNS_API_TOKEN \
+    $SECRET_NAMES; do
+    add_env_name "$name"
+done
+
+DOCKER_GID=$(getent group docker 2>/dev/null | cut -d: -f3 || true)
+GROUP_ADD=""
+if [ -n "$DOCKER_GID" ]; then
+    GROUP_ADD="--group-add $DOCKER_GID"
+fi
+
+# shellcheck disable=SC2086
+if [ "$USE_SUDO" -eq 1 ]; then
+    exec sudo docker run --rm \
+        --user "$(id -u):$(id -g)" \
+        $GROUP_ADD \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        -v "$REPO_ROOT:/workspace" \
+        -w /workspace \
+        $ENV_FLAGS \
+        shopstack:0.1.0 \
+        "$@"
+else
+    exec docker run --rm \
+        --user "$(id -u):$(id -g)" \
+        $GROUP_ADD \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        -v "$REPO_ROOT:/workspace" \
+        -w /workspace \
+        $ENV_FLAGS \
+        shopstack:0.1.0 \
+        "$@"
+fi

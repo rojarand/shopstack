@@ -3,9 +3,107 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from shopstack import __version__
+from shopstack.application import (
+    ApplicationError,
+    BuildError,
+    build_artifact,
+    check_http_health,
+    extract_distribution,
+    retrieve_archive,
+)
+from shopstack.backup import (
+    BackupError,
+    BackupService,
+    ResticEngine,
+    RestorePlan,
+    RestoreService,
+    load_manifest,
+    serialize_manifest,
+)
+from shopstack.config import (
+    ConfigurationError,
+    LoadedConfiguration,
+    ResolvedConfiguration,
+    load_configuration,
+)
+from shopstack.customisation import (
+    CaptureProposal,
+    ChangeReport,
+    CustomisationError,
+    Rename,
+    apply_customisations,
+    build_baseline_manifest,
+    build_proposal,
+    detect_changes,
+    load_baseline_manifest,
+    load_customisation_metadata,
+    reconcile_customisations,
+    require_capture_approval,
+    write_baseline_manifest,
+    write_capture,
+)
+from shopstack.infrastructure import (
+    DesiredStack,
+    DockerComposeProvider,
+    InfrastructureError,
+    Plan,
+    compose_document,
+    compose_yaml,
+    plan_stack,
+    render_stack,
+    require_approval,
+)
+from shopstack.state import (
+    DeploymentState,
+    DriftEntry,
+    StateError,
+    StateStore,
+    VerificationReport,
+    compare_state,
+    lock_sha256,
+    record_deployment_state,
+    verify_state,
+)
+from shopstack.tls import (
+    CertificateManager,
+    CertificateStorage,
+    Dns01Solver,
+    FileDNSProvider,
+    Http01Solver,
+    LetEncryptClient,
+    TlsError,
+)
+from shopstack.versioning import (
+    VersioningError,
+    find_application_release,
+    load_compatibility_catalog,
+    load_lock,
+    load_lock_for_restore,
+    resolve_lock,
+    serialize_lock,
+    validate_lock_target,
+    write_lock,
+)
+
+_CLI_ERRORS = (
+    ConfigurationError,
+    VersioningError,
+    InfrastructureError,
+    StateError,
+    ApplicationError,
+    CustomisationError,
+    TlsError,
+    BackupError,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -15,8 +113,1230 @@ def build_parser() -> argparse.ArgumentParser:
         description="Declarative, reproducible infrastructure and application deployment.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+
     subparsers.add_parser("version", help="Show the Shopstack version.")
+
+    validate_parser = subparsers.add_parser(
+        "validate",
+        help="Validate a configuration repository.",
+    )
+    validate_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    validate_parser.add_argument(
+        "--project",
+        dest="project_id",
+        help="Validate only the selected project identifier.",
+    )
+    validate_parser.add_argument(
+        "--require-secrets",
+        action="store_true",
+        help="Require each project secret file to exist and pass validation.",
+    )
+
+    resolve_parser = subparsers.add_parser(
+        "resolve",
+        help="Resolve and record a deterministic deployment lock.",
+    )
+    resolve_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    resolve_parser.add_argument(
+        "--project",
+        dest="project_id",
+        help="Project identifier to resolve. Required when the repository has multiple projects.",
+    )
+    resolve_parser.add_argument(
+        "--platform",
+        default="linux/amd64",
+        help="Target platform in OS/architecture form (default: linux/amd64).",
+    )
+    resolve_parser.add_argument(
+        "--output",
+        type=Path,
+        help="Write the lock to this path instead of standard output.",
+    )
+    resolve_parser.add_argument(
+        "--existing-lock",
+        type=Path,
+        help="Existing lock used as the minor-version baseline for latest-patch policies.",
+    )
+    resolve_parser.add_argument(
+        "--restore-lock",
+        type=Path,
+        help="Validate an existing lock for restore mode without resolving upgrades.",
+    )
+
+    for command_name, help_text in (
+        ("plan", "Generate a deployment plan."),
+        ("apply", "Apply a reviewed deployment plan."),
+    ):
+        subparser = subparsers.add_parser(command_name, help=help_text)
+        subparser.add_argument(
+            "root",
+            nargs="?",
+            default=Path("."),
+            type=Path,
+            help="Configuration repository root (default: current directory).",
+        )
+        subparser.add_argument(
+            "--project",
+            dest="project_id",
+            help="Project identifier. Required when the repository has multiple projects.",
+        )
+        subparser.add_argument(
+            "--lock",
+            required=True,
+            type=Path,
+            help="Existing deployment lock produced by `shopstack resolve`.",
+        )
+        subparser.add_argument(
+            "--platform",
+            default="linux/amd64",
+            help="Target platform in OS/architecture form (default: linux/amd64).",
+        )
+        subparser.add_argument(
+            "--compose-file",
+            type=Path,
+            help="Also write the generated Compose file to this path for review.",
+        )
+        if command_name == "apply":
+            subparser.add_argument(
+                "--auto-approve",
+                action="store_true",
+                help="Confirm destructive actions without an interactive prompt.",
+            )
+            subparser.add_argument(
+                "--state-dir",
+                type=Path,
+                help="State directory (default: <root>/.shopstack-state).",
+            )
+
+    for command_name, help_text in (
+        ("status", "Inspect recorded deployment state and report drift."),
+        ("verify", "Verify containers, volumes, networks and health."),
+    ):
+        subparser = subparsers.add_parser(command_name, help=help_text)
+        subparser.add_argument(
+            "root",
+            nargs="?",
+            default=Path("."),
+            type=Path,
+            help="Configuration repository root (default: current directory).",
+        )
+        subparser.add_argument(
+            "--project",
+            dest="project_id",
+            help="Project identifier. Required when the repository has multiple projects.",
+        )
+        subparser.add_argument(
+            "--state-dir",
+            type=Path,
+            help="State directory (default: <root>/.shopstack-state).",
+        )
+        if command_name == "verify":
+            subparser.add_argument(
+                "--health-url",
+                help="Application HTTP endpoint to probe as part of verification.",
+            )
+
+    build_parser = subparsers.add_parser(
+        "build",
+        help="Retrieve, verify and build the immutable application artifact.",
+    )
+    build_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    build_parser.add_argument(
+        "--project",
+        dest="project_id",
+        help="Project identifier. Required when the repository has multiple projects.",
+    )
+    build_parser.add_argument(
+        "--lock",
+        required=True,
+        type=Path,
+        help="Existing deployment lock produced by `shopstack resolve`.",
+    )
+    build_parser.add_argument(
+        "--platform",
+        default="linux/amd64",
+        help="Target platform in OS/architecture form (default: linux/amd64).",
+    )
+    build_parser.add_argument(
+        "--state-dir",
+        type=Path,
+        help="State directory for build provenance (default: <root>/.shopstack-state).",
+    )
+    build_parser.add_argument(
+        "--build-dir",
+        type=Path,
+        help="Build workspace directory (default: a temporary directory).",
+    )
+    build_parser.add_argument(
+        "--customisation-dir",
+        type=Path,
+        help="Apply this customisation repository to the artifact before building.",
+    )
+
+    reconcile_parser = subparsers.add_parser(
+        "reconcile",
+        help="Reconcile a customisation repository against a new upstream baseline.",
+    )
+    reconcile_parser.add_argument(
+        "--customisation-dir",
+        required=True,
+        type=Path,
+        help="Customisation repository directory.",
+    )
+    reconcile_parser.add_argument(
+        "--old-baseline-dir",
+        required=True,
+        type=Path,
+        help="Extracted baseline the customisations were made against.",
+    )
+    reconcile_parser.add_argument(
+        "--new-baseline-dir",
+        required=True,
+        type=Path,
+        help="Extracted baseline to reconcile customisations into.",
+    )
+
+    workspace_parser = subparsers.add_parser(
+        "workspace",
+        help="Create a development workspace with the upstream baseline.",
+    )
+    workspace_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    workspace_parser.add_argument(
+        "--project",
+        dest="project_id",
+        help="Project identifier. Required when the repository has multiple projects.",
+    )
+    workspace_parser.add_argument(
+        "--lock",
+        required=True,
+        type=Path,
+        help="Existing deployment lock produced by `shopstack resolve`.",
+    )
+    workspace_parser.add_argument(
+        "--platform",
+        default="linux/amd64",
+        help="Target platform in OS/architecture form (default: linux/amd64).",
+    )
+    workspace_parser.add_argument(
+        "--workspace-dir",
+        required=True,
+        type=Path,
+        help="Workspace directory to create.",
+    )
+
+    changes_parser = subparsers.add_parser(
+        "changes",
+        help="Detect changes in a workspace relative to the upstream baseline.",
+    )
+    changes_parser.add_argument(
+        "--workspace-dir",
+        required=True,
+        type=Path,
+        help="Workspace directory.",
+    )
+
+    capture_parser = subparsers.add_parser(
+        "capture",
+        help="Review and write workspace changes into a customisation repository.",
+    )
+    capture_parser.add_argument(
+        "--workspace-dir",
+        required=True,
+        type=Path,
+        help="Workspace directory.",
+    )
+    capture_parser.add_argument(
+        "--customisation-dir",
+        required=True,
+        type=Path,
+        help="Customisation repository directory.",
+    )
+    capture_parser.add_argument(
+        "--approve",
+        action="store_true",
+        help="Approve the capture proposal without an interactive prompt.",
+    )
+
+    tls_parser = subparsers.add_parser("tls", help="Manage TLS certificates.")
+    tls_subparsers = tls_parser.add_subparsers(dest="tls_command", required=True)
+    for name, help_text in (
+        ("issue", "Issue a new TLS certificate."),
+        ("renew", "Renew the TLS certificate when due."),
+        ("status", "Report TLS certificate status."),
+    ):
+        sub = tls_subparsers.add_parser(name, help=help_text)
+        sub.add_argument(
+            "root",
+            nargs="?",
+            default=Path("."),
+            type=Path,
+            help="Configuration repository root (default: current directory).",
+        )
+        sub.add_argument(
+            "--project",
+            dest="project_id",
+            help="Project identifier. Required when the repository has multiple projects.",
+        )
+        sub.add_argument(
+            "--state-dir",
+            type=Path,
+            help="State directory (default: <root>/.shopstack-state).",
+        )
+        sub.add_argument(
+            "--directory",
+            help="ACME directory URL (default: Let's Encrypt production).",
+        )
+        sub.add_argument(
+            "--email",
+            help="ACME account email (default: from configuration).",
+        )
+        sub.add_argument(
+            "--challenge",
+            choices=["http-01", "dns-01"],
+            help="Challenge type (default: from configuration).",
+        )
+        sub.add_argument(
+            "--webroot",
+            type=Path,
+            help="Webroot for HTTP-01 challenges.",
+        )
+        sub.add_argument(
+            "--dns-file",
+            type=Path,
+            help="DNS TXT record file for the file DNS provider.",
+        )
+        sub.add_argument(
+            "--reload-command",
+            help="Command to run after certificate deployment.",
+        )
+        if name != "status":
+            sub.add_argument(
+                "--insecure",
+                action="store_true",
+                help="Do not verify the ACME server TLS certificate (local test servers).",
+            )
+        if name == "renew":
+            sub.add_argument(
+                "--force",
+                action="store_true",
+                help="Renew even if the certificate is not yet due.",
+            )
+
+    backup_parser = subparsers.add_parser("backup", help="Manage backups.")
+    backup_subparsers = backup_parser.add_subparsers(dest="backup_command", required=True)
+
+    init_parser = backup_subparsers.add_parser("init", help="Initialize a backup repository.")
+    init_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    init_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+
+    create_parser = backup_subparsers.add_parser("create", help="Create a backup.")
+    create_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    create_parser.add_argument("--project", dest="project_id", help="Project identifier.")
+    create_parser.add_argument(
+        "--lock", required=True, type=Path, help="Deployment lock produced by resolve."
+    )
+    create_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    create_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+    create_parser.add_argument("--state-dir", type=Path, help="State directory.")
+    create_parser.add_argument("--paths", nargs="*", type=Path, help="Additional paths to back up.")
+
+    verify_parser = backup_subparsers.add_parser("verify", help="Verify a backup repository.")
+    verify_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    verify_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+
+    snapshots_parser = backup_subparsers.add_parser("snapshots", help="List backup snapshots.")
+    snapshots_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    snapshots_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+
+    restore_parser = subparsers.add_parser("restore", help="Restore a backup.")
+    restore_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    restore_parser.add_argument("--snapshot", required=True, help="Snapshot identifier.")
+    restore_parser.add_argument(
+        "--target", required=True, type=Path, help="Restore target directory."
+    )
+    restore_parser.add_argument("--manifest", type=Path, help="Backup manifest path.")
+    restore_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+    restore_parser.add_argument(
+        "--approve", action="store_true", help="Confirm the destructive restore."
+    )
+
     return parser
+
+
+def _print_configuration_error(exc: ConfigurationError) -> None:
+    for diagnostic in exc.diagnostics:
+        print(f"error: {diagnostic.format()}", file=sys.stderr)
+
+
+def _print_versioning_error(exc: VersioningError) -> None:
+    for message in exc.messages:
+        print(f"error: {message}", file=sys.stderr)
+
+
+def _print_error(exc: BaseException) -> None:
+    if isinstance(exc, ConfigurationError):
+        _print_configuration_error(exc)
+    elif isinstance(exc, VersioningError):
+        _print_versioning_error(exc)
+    else:
+        print(f"error: {exc}", file=sys.stderr)
+
+
+def _load_single(root: Path, project_id: str | None) -> LoadedConfiguration:
+    loaded = load_configuration(root, project_id=project_id)
+    if len(loaded) != 1:
+        available = ", ".join(item.config.project_id for item in loaded)
+        raise VersioningError(
+            "command requires exactly one project; specify --project "
+            f"(available projects: {available})"
+        )
+    return loaded[0]
+
+
+def _load_single_config(root: Path, project_id: str | None) -> ResolvedConfiguration:
+    return _load_single(root, project_id).config
+
+
+def _detect_shopstack_revision() -> str:
+    configured = os.environ.get("SHOPSTACK_REVISION")
+    if configured:
+        return configured
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    revision = result.stdout.strip()
+    return revision if result.returncode == 0 and revision else "unknown"
+
+
+def _detect_config_revision(root: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    revision = result.stdout.strip()
+    return revision if result.returncode == 0 and revision else "unknown"
+
+
+def _state_dir(args: argparse.Namespace) -> Path:
+    configured = getattr(args, "state_dir", None)
+    if configured is not None:
+        return Path(configured)
+    return Path(args.root) / ".shopstack-state"
+
+
+def _write_temp_compose(yaml_text: str) -> Path:
+    fd, name = tempfile.mkstemp(prefix="shopstack-state-", suffix=".yaml")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(yaml_text)
+    return Path(name)
+
+
+def _print_status(state: DeploymentState, drift: list[DriftEntry]) -> None:
+    print(f"project: {state.project}")
+    print(f"platform: {state.platform}")
+    print(f"applied at: {state.applied_at}")
+    print(f"config revision: {state.config_revision}")
+    print(f"lock: {state.lock_sha256}")
+    print(f"services ({len(state.services)}):")
+    for name in sorted(state.services):
+        service = state.services[name]
+        stateful = " (stateful)" if service.stateful else ""
+        print(f"  {name}{stateful}")
+    if drift:
+        print("drift:")
+        for entry in drift:
+            print(f"  {entry.service:<16} {entry.kind.value:<14} {entry.detail}")
+    else:
+        print("drift: none")
+    print(f"status: {'drifted' if drift else 'clean'}")
+
+
+def _print_verify_report(report: VerificationReport) -> None:
+    for service in report.services:
+        ok = service.running and service.matches
+        mark = "ok" if ok else "FAIL"
+        drift = f" ({service.drift.value})" if service.drift else ""
+        print(f"  {service.name:<16} {service.status:<12} {mark}{drift}")
+    if report.application_health is not None:
+        mark = "ok" if report.application_health.ok else "FAIL"
+        print(f"  application      {report.application_health.detail:<12} {mark}")
+    print("volumes:")
+    for name in sorted(report.volumes):
+        print(f"  {name}: {'present' if report.volumes[name] else 'MISSING'}")
+    print("networks:")
+    for name in sorted(report.networks):
+        print(f"  {name}: {'present' if report.networks[name] else 'MISSING'}")
+    print(f"verification: {'healthy' if report.healthy else 'failed'}")
+
+
+def _run_validate(args: argparse.Namespace) -> int:
+    try:
+        loaded = load_configuration(
+            args.root,
+            project_id=args.project_id,
+            require_secrets=args.require_secrets,
+        )
+    except ConfigurationError as exc:
+        _print_configuration_error(exc)
+        return 1
+
+    for item in loaded:
+        print(f"valid: {item.config.organisation_id}/{item.config.project_id}")
+    return 0
+
+
+def _run_resolve(args: argparse.Namespace) -> int:
+    try:
+        configuration = _load_single_config(args.root, args.project_id)
+        catalog = load_compatibility_catalog()
+
+        if args.restore_lock is not None:
+            if args.existing_lock is not None:
+                raise VersioningError("--restore-lock and --existing-lock cannot be used together")
+            lock = load_lock_for_restore(
+                args.restore_lock,
+                catalog,
+                target_platform=args.platform,
+                config=configuration,
+            )
+        else:
+            existing_lock = (
+                load_lock(args.existing_lock) if args.existing_lock is not None else None
+            )
+            lock = resolve_lock(
+                configuration,
+                catalog,
+                platform=args.platform,
+                shopstack_version=__version__,
+                shopstack_revision=_detect_shopstack_revision(),
+                existing_lock=existing_lock,
+            )
+    except ConfigurationError as exc:
+        _print_configuration_error(exc)
+        return 1
+    except VersioningError as exc:
+        _print_versioning_error(exc)
+        return 1
+
+    if args.output is not None:
+        try:
+            write_lock(lock, args.output)
+        except OSError as exc:
+            reason = exc.strerror or exc.__class__.__name__
+            print(f"error: cannot write lock to {args.output}: {reason}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(serialize_lock(lock))
+    return 0
+
+
+def _write_compose_file(stack: DesiredStack, compose_file: Path | None) -> Path:
+    document = compose_document(stack)
+    yaml_text = compose_yaml(document)
+    if compose_file is not None:
+        path = Path(compose_file)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml_text, encoding="utf-8")
+        return path
+
+    fd, name = tempfile.mkstemp(prefix="shopstack-", suffix=".yaml")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(yaml_text)
+    return Path(name)
+
+
+def _print_plan(stack: DesiredStack, plan: Plan) -> None:
+    print(f"plan: {stack.project} (platform {stack.platform})")
+    for line in plan.format_lines():
+        print(line)
+    summary = plan.summary()
+    print(
+        "summary: " + ", ".join(f"{kind.value}={count}" for kind, count in summary.items() if count)
+    )
+    print(f"destructive: {'yes' if plan.destructive else 'no'}")
+    if plan.has_unknown:
+        print("unknown state present: review manually before applying")
+
+
+def _interactive_confirm() -> Callable[[Plan], bool] | None:
+    if not sys.stdin.isatty():
+        return None
+
+    def confirm(plan: Plan) -> bool:
+        sys.stderr.write("destructive actions planned:\n")
+        for action in plan.actions:
+            if action.destructive:
+                sys.stderr.write(f"  {action.kind.value} {action.service}\n")
+        sys.stderr.write("Proceed? [y/N] ")
+        sys.stderr.flush()
+        answer = sys.stdin.readline().strip().lower()
+        return answer in ("y", "yes")
+
+    return confirm
+
+
+def _run_plan(args: argparse.Namespace) -> int:
+    try:
+        configuration = _load_single_config(args.root, args.project_id)
+        lock = validate_lock_target(
+            load_lock(args.lock),
+            organisation_id=configuration.organisation_id,
+            project_id=configuration.project_id,
+            platform=args.platform,
+        )
+        stack = render_stack(configuration, lock)
+        compose_file = _write_compose_file(stack, args.compose_file)
+        provider = DockerComposeProvider(compose_file, project_name=stack.compose_project_name)
+        try:
+            observed = provider.observe()
+        finally:
+            if args.compose_file is None:
+                compose_file.unlink(missing_ok=True)
+        plan = plan_stack(stack, observed)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    _print_plan(stack, plan)
+    return 1 if plan.has_unknown else 0
+
+
+def _run_apply(args: argparse.Namespace) -> int:
+    try:
+        loaded = _load_single(args.root, args.project_id)
+        configuration = loaded.config
+        lock = validate_lock_target(
+            load_lock(args.lock),
+            organisation_id=configuration.organisation_id,
+            project_id=configuration.project_id,
+            platform=args.platform,
+        )
+        stack = render_stack(configuration, lock)
+        yaml_text = compose_yaml(compose_document(stack))
+        compose_file = _write_compose_file(stack, args.compose_file)
+        env_file = loaded.secret_file.path if loaded.secret_file is not None else None
+        provider = DockerComposeProvider(
+            compose_file,
+            project_name=stack.compose_project_name,
+            env_file=env_file,
+        )
+        try:
+            observed = provider.observe()
+            plan = plan_stack(stack, observed)
+            require_approval(
+                plan,
+                auto_approve=args.auto_approve,
+                confirm=_interactive_confirm(),
+            )
+            results = provider.apply(plan)
+        finally:
+            if args.compose_file is None:
+                compose_file.unlink(missing_ok=True)
+
+        state = record_deployment_state(
+            stack,
+            lock,
+            config_revision=_detect_config_revision(args.root),
+        )
+        state_dir = StateStore(_state_dir(args)).save(
+            configuration.organisation_id,
+            configuration.project_id,
+            state,
+            yaml_text,
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    for result in results:
+        print(f"applied: {result}")
+    print(f"state recorded: {state_dir}")
+    print("apply complete")
+    return 0
+
+
+def _run_status(args: argparse.Namespace) -> int:
+    try:
+        configuration = _load_single_config(args.root, args.project_id)
+        store = StateStore(_state_dir(args))
+        state = store.load(configuration.organisation_id, configuration.project_id)
+        if state is None:
+            print(
+                f"no recorded deployment for "
+                f"{configuration.organisation_id}/{configuration.project_id}"
+            )
+            return 0
+        compose_text = store.load_compose(configuration.organisation_id, configuration.project_id)
+        if compose_text is None:
+            raise StateError("recorded compose file is missing")
+        compose_file = _write_temp_compose(compose_text)
+        provider = DockerComposeProvider(compose_file, project_name=state.compose_project_name)
+        try:
+            observed = provider.observe(all=True)
+        finally:
+            compose_file.unlink(missing_ok=True)
+        drift = compare_state(state, observed)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    _print_status(state, drift)
+    return 1 if drift else 0
+
+
+def _run_verify(args: argparse.Namespace) -> int:
+    try:
+        configuration = _load_single_config(args.root, args.project_id)
+        store = StateStore(_state_dir(args))
+        state = store.load(configuration.organisation_id, configuration.project_id)
+        if state is None:
+            raise StateError(
+                f"no recorded deployment for "
+                f"{configuration.organisation_id}/{configuration.project_id}"
+            )
+        compose_text = store.load_compose(configuration.organisation_id, configuration.project_id)
+        if compose_text is None:
+            raise StateError("recorded compose file is missing")
+        compose_file = _write_temp_compose(compose_text)
+        provider = DockerComposeProvider(compose_file, project_name=state.compose_project_name)
+        try:
+            observed = provider.observe(all=True)
+            volumes = provider.verify_volumes(state.volumes)
+            networks = provider.verify_networks(
+                [f"{state.compose_project_name}_default", *state.networks]
+            )
+        finally:
+            compose_file.unlink(missing_ok=True)
+        application_health = (
+            check_http_health(args.health_url)
+            if getattr(args, "health_url", None) is not None
+            else None
+        )
+        report = verify_state(
+            state,
+            observed,
+            volumes=volumes,
+            networks=networks,
+            application_health=application_health,
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    _print_verify_report(report)
+    return 0 if report.healthy else 1
+
+
+def _run_build(args: argparse.Namespace) -> int:
+    build_dir: Path | None = None
+    old_baseline_tmp: Path | None = None
+    temporary = args.build_dir is None
+    try:
+        loaded = _load_single(args.root, args.project_id)
+        configuration = loaded.config
+        lock = validate_lock_target(
+            load_lock(args.lock),
+            organisation_id=configuration.organisation_id,
+            project_id=configuration.project_id,
+            platform=args.platform,
+        )
+        catalog = load_compatibility_catalog()
+        application = lock.components.application
+        release = find_application_release(catalog.catalog, application.type, application.version)
+        if release is None or release.archive_url is None or release.archive_sha256 is None:
+            raise BuildError(
+                f"application '{application.type}' version "
+                f"'{application.version}' has no upstream distribution metadata"
+            )
+
+        if args.build_dir is not None:
+            build_dir = Path(args.build_dir)
+        else:
+            build_dir = Path(tempfile.mkdtemp(prefix="shopstack-build-"))
+
+        old_baseline_dir: Path | None = None
+        if args.customisation_dir is not None:
+            metadata = load_customisation_metadata(args.customisation_dir)
+            if metadata.baseline_version != application.version:
+                old_release = find_application_release(
+                    catalog.catalog, application.type, metadata.baseline_version
+                )
+                if (
+                    old_release is None
+                    or old_release.archive_url is None
+                    or old_release.archive_sha256 is None
+                ):
+                    raise BuildError(
+                        f"cannot find upstream baseline {metadata.baseline_version} "
+                        "for customisations"
+                    )
+                old_baseline_tmp = Path(tempfile.mkdtemp(prefix="shopstack-old-baseline-"))
+                archive = retrieve_archive(
+                    old_release.archive_url,
+                    old_release.archive_sha256,
+                    old_baseline_tmp / "release.zip",
+                )
+                extract_distribution(archive, old_baseline_tmp / "baseline")
+                old_baseline_dir = old_baseline_tmp / "baseline"
+
+        def post_extract(context_dir: Path) -> None:
+            if args.customisation_dir is None:
+                return
+            old_dir = old_baseline_dir if old_baseline_dir is not None else context_dir
+            result = apply_customisations(args.customisation_dir, old_dir, context_dir)
+            if result.conflicts:
+                paths = ", ".join(conflict.path for conflict in result.conflicts)
+                raise BuildError(f"customisation conflicts block the build: {paths}")
+
+        provenance = build_artifact(
+            application_type=application.type,
+            organisation_id=configuration.organisation_id,
+            project_id=configuration.project_id,
+            version=application.version,
+            upstream_url=release.archive_url,
+            upstream_sha256=release.archive_sha256,
+            base_image=lock.components.php.image.reference,
+            shopstack_version=__version__,
+            build_dir=build_dir,
+            post_extract=post_extract,
+        )
+        state_dir = StateStore(_state_dir(args)).save_provenance(
+            configuration.organisation_id,
+            configuration.project_id,
+            provenance,
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+    finally:
+        if temporary and build_dir is not None:
+            shutil.rmtree(build_dir, ignore_errors=True)
+        if old_baseline_tmp is not None:
+            shutil.rmtree(old_baseline_tmp, ignore_errors=True)
+
+    print(f"artifact: {provenance.artifact_image}")
+    print(f"digest: {provenance.artifact_digest}")
+    print(f"provenance recorded: {state_dir}")
+    return 0
+
+
+def _run_workspace(args: argparse.Namespace) -> int:
+    try:
+        loaded = _load_single(args.root, args.project_id)
+        configuration = loaded.config
+        lock = validate_lock_target(
+            load_lock(args.lock),
+            organisation_id=configuration.organisation_id,
+            project_id=configuration.project_id,
+            platform=args.platform,
+        )
+        catalog = load_compatibility_catalog()
+        application = lock.components.application
+        release = find_application_release(catalog.catalog, application.type, application.version)
+        if release is None or release.archive_url is None or release.archive_sha256 is None:
+            raise BuildError(
+                f"application '{application.type}' version "
+                f"'{application.version}' has no upstream distribution metadata"
+            )
+
+        workspace_dir = Path(args.workspace_dir)
+        if workspace_dir.exists() and any(workspace_dir.iterdir()):
+            raise CustomisationError(f"workspace directory is not empty: {workspace_dir}")
+
+        with tempfile.TemporaryDirectory(prefix="shopstack-workspace-") as tmp:
+            archive = retrieve_archive(
+                release.archive_url,
+                release.archive_sha256,
+                Path(tmp) / "release.zip",
+            )
+            context = Path(tmp) / "context"
+            extract_distribution(archive, context)
+            workspace_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(context, workspace_dir, dirs_exist_ok=True)
+            baseline_dir = workspace_dir / ".shopstack-baseline"
+            shutil.copytree(context, baseline_dir, dirs_exist_ok=True)
+
+        manifest = build_baseline_manifest(
+            baseline_dir,
+            application_type=application.type,
+            application_version=application.version,
+            upstream_sha256=release.archive_sha256,
+        )
+        write_baseline_manifest(workspace_dir, manifest)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    print(f"workspace: {workspace_dir}")
+    print(f"baseline: {application.type} {application.version} ({len(manifest.files)} files)")
+    return 0
+
+
+def _print_change_report(report: ChangeReport) -> None:
+    if report.empty:
+        print("no changes detected")
+        return
+    for rename in report.renames:
+        print(f"  renamed  {rename.old_path} -> {rename.new_path}")
+    for change in [*report.added, *report.modified, *report.deleted]:
+        print(f"  {change.kind.value:<9} {change.path}")
+
+
+def _run_changes(args: argparse.Namespace) -> int:
+    try:
+        workspace_dir = Path(args.workspace_dir)
+        baseline = load_baseline_manifest(workspace_dir)
+        report = detect_changes(workspace_dir, baseline)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    _print_change_report(report)
+    return 0
+
+
+def _print_capture_proposal(
+    proposal: CaptureProposal,
+    renames: list[Rename],
+) -> None:
+    for rename in renames:
+        print(f"  rename   {rename.old_path} -> {rename.new_path}")
+    for item in proposal.included:
+        print(f"  include  {item.classification.value:<9} {item.change.path}")
+    for item in proposal.excluded:
+        print(f"  exclude  {item.change.path:<40} ({item.reason})")
+
+
+def _interactive_capture_confirm() -> Callable[[CaptureProposal], bool] | None:
+    if not sys.stdin.isatty():
+        return None
+
+    def confirm(proposal: CaptureProposal) -> bool:
+        sys.stderr.write(f"Capture {len(proposal.included)} change(s)? [y/N] ")
+        sys.stderr.flush()
+        answer = sys.stdin.readline().strip().lower()
+        return answer in ("y", "yes")
+
+    return confirm
+
+
+def _print_git_status(customisation_dir: Path) -> None:
+    if (customisation_dir / ".git").exists():
+        result = subprocess.run(
+            ["git", "-C", str(customisation_dir), "status", "--short"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.stdout.strip():
+            print("git status (review and commit):")
+            print(result.stdout, end="")
+        else:
+            print("git status: clean")
+    else:
+        print("note: customisation directory is not a git repository; review and commit the diff")
+
+
+def _run_capture(args: argparse.Namespace) -> int:
+    try:
+        workspace_dir = Path(args.workspace_dir)
+        customisation_dir = Path(args.customisation_dir)
+        baseline = load_baseline_manifest(workspace_dir)
+        report = detect_changes(workspace_dir, baseline)
+        changes = [*report.added, *report.modified, *report.deleted]
+        proposal = build_proposal(changes)
+
+        _print_capture_proposal(proposal, report.renames)
+        require_capture_approval(
+            proposal,
+            auto_approve=args.approve,
+            confirm=_interactive_capture_confirm(),
+        )
+        metadata = write_capture(
+            proposal,
+            report.renames,
+            workspace_dir,
+            customisation_dir,
+            baseline,
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    print(
+        f"captured: {len(metadata.files)} file(s), "
+        f"{len(metadata.patches)} patch(es), {len(metadata.deletions)} deletion(s)"
+    )
+    _print_git_status(customisation_dir)
+    return 0
+
+
+def _run_reconcile(args: argparse.Namespace) -> int:
+    try:
+        customisation_dir = Path(args.customisation_dir)
+        old_baseline_dir = Path(args.old_baseline_dir)
+        new_baseline_dir = Path(args.new_baseline_dir)
+        metadata = load_customisation_metadata(customisation_dir)
+        result = reconcile_customisations(
+            metadata,
+            customisation_dir / "patches",
+            old_baseline_dir,
+            new_baseline_dir,
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    for path in result.applied:
+        print(f"  applied  {path}")
+    for conflict in result.conflicts:
+        print(f"  conflict {conflict.path}")
+        for label, lines in (
+            ("base", conflict.base_lines),
+            ("ours", conflict.ours_lines),
+            ("theirs", conflict.theirs_lines),
+        ):
+            for line in lines:
+                print(f"      {label}: {line.rstrip()}")
+    print(
+        f"reconcile: {'clean' if result.clean else 'conflicted'} "
+        f"({len(result.applied)} applied, {len(result.conflicts)} conflicts)"
+    )
+    return 0 if result.clean else 1
+
+
+_LETSENCRYPT_DIRECTORY = "https://acme-v02.api.letsencrypt.org/directory"
+
+
+def _run_tls(args: argparse.Namespace) -> int:
+    try:
+        configuration = _load_single_config(args.root, args.project_id)
+        domains = list(configuration.domains)
+        tls_settings = configuration.settings.tls
+
+        email = args.email or tls_settings.email
+        if email is None:
+            raise TlsError("ACME account email is required (set settings.tls.email or --email)")
+        directory = args.directory or _LETSENCRYPT_DIRECTORY
+        challenge = args.challenge or tls_settings.challenge
+
+        storage = CertificateStorage(
+            _state_dir(args) / configuration.organisation_id / configuration.project_id / "tls"
+        )
+
+        def client_factory(account_key_pem: str) -> LetEncryptClient:
+            return LetEncryptClient(
+                directory,
+                email,
+                account_key_pem,
+                verify_ssl=not getattr(args, "insecure", False),
+            )
+
+        def reload() -> None:
+            if args.reload_command:
+                subprocess.run(args.reload_command, shell=True, check=True)
+
+        manager = CertificateManager(client_factory, storage, reload=reload)
+
+        http01: Http01Solver | None = None
+        dns01: Dns01Solver | None = None
+        if challenge == "http-01":
+            http01 = Http01Solver(args.webroot or Path("/var/www/html"))
+        elif challenge == "dns-01":
+            if args.dns_file is None:
+                raise TlsError("--dns-file is required for the file DNS provider")
+            dns01 = Dns01Solver(FileDNSProvider(args.dns_file))
+
+        if args.tls_command == "issue":
+            state = manager.issue(domains, http01=http01, dns01=dns01)
+            print(f"issued: {', '.join(domains)} (expires {state.not_after})")
+        elif args.tls_command == "renew":
+            result = manager.renew(domains, http01=http01, dns01=dns01, force=args.force)
+            if result is None:
+                print("renew: not due")
+            else:
+                print(f"renewed: {', '.join(domains)} (expires {result.not_after})")
+        else:
+            status = manager.status()
+            if not status.present:
+                print("tls: no certificate issued")
+            else:
+                print(
+                    f"tls: {', '.join(status.domains)} expires {status.not_after} "
+                    f"({status.days_remaining} days)"
+                )
+        return 0
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+
+def _backup_engine(args: argparse.Namespace) -> ResticEngine:
+    return ResticEngine(args.repository, restic_bin=args.restic_bin)
+
+
+def _run_backup(args: argparse.Namespace) -> int:
+    try:
+        engine = _backup_engine(args)
+        if args.backup_command == "init":
+            engine.init()
+            print(f"initialized repository: {args.repository}")
+            return 0
+        if args.backup_command == "verify":
+            engine.check()
+            print("backup verified")
+            return 0
+        if args.backup_command == "snapshots":
+            snapshots = engine.snapshots()
+            for snapshot in snapshots:
+                print(f"  {snapshot.id}  {snapshot.time}  {snapshot.hostname}")
+            print(f"snapshots: {len(snapshots)}")
+            return 0
+
+        loaded = _load_single(args.root, args.project_id)
+        configuration = loaded.config
+        lock = load_lock(args.lock)
+        if (lock.project.organisation_id, lock.project.project_id) != (
+            configuration.organisation_id,
+            configuration.project_id,
+        ):
+            raise VersioningError("lock does not match the selected project")
+
+        project = f"{configuration.organisation_id}/{configuration.project_id}"
+        paths = [str(args.lock)]
+        state_dir = _state_dir(args) / configuration.organisation_id / configuration.project_id
+        if state_dir.exists():
+            paths.append(str(state_dir))
+        for candidate in (
+            args.root / "global.toml",
+            args.root / "organisation.toml",
+            args.root / "projects" / configuration.project_id / "project.toml",
+        ):
+            if candidate.exists():
+                paths.append(str(candidate))
+        paths.extend(str(path) for path in (args.paths or []))
+
+        components = {
+            "application": (
+                f"{lock.components.application.type} {lock.components.application.version}"
+            ),
+            "php": lock.components.php.version,
+            "database": (f"{lock.components.database.engine} {lock.components.database.version}"),
+            "web": f"{lock.components.web.server} {lock.components.web.version}",
+        }
+
+        manifest = BackupService(engine).create(
+            project=project,
+            paths=paths,
+            repository=args.repository,
+            lock_sha256=lock_sha256(lock),
+            config_revision=_detect_config_revision(args.root),
+            components=components,
+            datasets=["config", "lock", "state"],
+        )
+
+        manifest_dir = state_dir / "backup"
+        manifest_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = manifest_dir / "backup-manifest.json"
+        manifest_path.write_text(serialize_manifest(manifest), encoding="utf-8")
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    print(f"backup created: {manifest.snapshot_id}")
+    print(f"manifest recorded: {manifest_path}")
+    return 0
+
+
+def _print_restore_plan(plan: RestorePlan) -> None:
+    print("restore plan:")
+    print(f"  snapshot: {plan.snapshot_id} ({plan.snapshot_time})")
+    print(f"  project: {plan.project}")
+    print(f"  target: {plan.target}")
+    for key, value in sorted(plan.components.items()):
+        print(f"  component {key}: {value}")
+    print(f"  destructive: {'yes' if plan.destructive else 'no'}")
+
+
+def _interactive_restore_confirm() -> Callable[[RestorePlan], bool] | None:
+    if not sys.stdin.isatty():
+        return None
+
+    def confirm(plan: RestorePlan) -> bool:
+        sys.stderr.write("Restore is destructive. Proceed? [y/N] ")
+        sys.stderr.flush()
+        answer = sys.stdin.readline().strip().lower()
+        return answer in ("y", "yes")
+
+    return confirm
+
+
+def _run_restore(args: argparse.Namespace) -> int:
+    try:
+        engine = _backup_engine(args)
+        service = RestoreService(engine)
+        manifest = load_manifest(Path(args.manifest)) if args.manifest else None
+        plan = service.plan(args.snapshot, str(args.target), manifest=manifest)
+        _print_restore_plan(plan)
+        provenance = service.restore(
+            args.snapshot,
+            str(args.target),
+            manifest=manifest,
+            approve=args.approve,
+            confirm=_interactive_restore_confirm(),
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    print(
+        f"restored: snapshot {provenance.snapshot_id} -> {provenance.target} "
+        f"(verified={provenance.verified})"
+    )
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -24,8 +1344,37 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command != "version":
-        parser.error(f"unknown command: {args.command}")
+    if args.command == "version":
+        print(f"shopstack {__version__}")
+        return 0
+    if args.command == "validate":
+        return _run_validate(args)
+    if args.command == "resolve":
+        return _run_resolve(args)
+    if args.command == "plan":
+        return _run_plan(args)
+    if args.command == "apply":
+        return _run_apply(args)
+    if args.command == "status":
+        return _run_status(args)
+    if args.command == "verify":
+        return _run_verify(args)
+    if args.command == "build":
+        return _run_build(args)
+    if args.command == "workspace":
+        return _run_workspace(args)
+    if args.command == "changes":
+        return _run_changes(args)
+    if args.command == "capture":
+        return _run_capture(args)
+    if args.command == "reconcile":
+        return _run_reconcile(args)
+    if args.command == "tls":
+        return _run_tls(args)
+    if args.command == "backup":
+        return _run_backup(args)
+    if args.command == "restore":
+        return _run_restore(args)
 
-    print(f"shopstack {__version__}")
-    return 0
+    parser.error(f"unknown command: {args.command}")
+    return 2

@@ -1,0 +1,61 @@
+"""Upstream distribution retrieval and checksum verification."""
+
+from __future__ import annotations
+
+import hashlib
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from shopstack.application.errors import ChecksumError, RetrievalError
+
+UrlOpener = Callable[..., Any]
+
+_CHUNK_SIZE = 65536
+
+
+def sha256_file(path: Path) -> str:
+    """Return the SHA-256 digest of a file in ``sha256:<hex>`` form."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(_CHUNK_SIZE):
+            digest.update(chunk)
+    return f"sha256:{digest.hexdigest()}"
+
+
+def verify_sha256(path: Path, expected: str) -> None:
+    """Verify a file's SHA-256 digest, raising ChecksumError on mismatch."""
+    actual = sha256_file(path)
+    if actual != expected:
+        raise ChecksumError(f"checksum mismatch for {path.name}: expected {expected}, got {actual}")
+
+
+def download(
+    url: str,
+    dest: Path,
+    *,
+    urlopen: UrlOpener = urllib.request.urlopen,
+) -> None:
+    """Download ``url`` to ``dest`` without holding the whole file in memory."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with urlopen(url, timeout=120.0) as response, dest.open("wb") as out:
+            while chunk := response.read(_CHUNK_SIZE):
+                out.write(chunk)
+    except (OSError, urllib.error.URLError) as exc:
+        raise RetrievalError(f"cannot download {url}: {exc}") from exc
+
+
+def retrieve_archive(
+    url: str,
+    sha256: str,
+    dest: Path,
+    *,
+    urlopen: UrlOpener = urllib.request.urlopen,
+) -> Path:
+    """Download and verify an upstream distribution archive."""
+    download(url, dest, urlopen=urlopen)
+    verify_sha256(dest, sha256)
+    return dest

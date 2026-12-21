@@ -46,7 +46,7 @@ Shopstack is implemented in Python, but Python is not a host prerequisite. The s
 - the Shopstack package and CLI;
 - required utilities such as Git and Docker Compose integration tooling.
 
-The host needs a supported Docker Engine and Docker Compose installation (or a documented compatible Docker environment). Shopstack may communicate with the Docker daemon through the supported Docker interface. The execution image and dependencies must be versioned and reproducible.
+Shopstack ships a host-side bootstrap (`bin/shopstack` launcher and `scripts/install-docker.sh`) that installs Docker Engine and the Docker Compose v2 plugin when they are missing, then builds and runs the pinned runtime image. The bootstrap is a POSIX shell script and does not require Python on the host. Shopstack may communicate with the Docker daemon through the supported Docker interface. The execution image and dependencies must be versioned and reproducible.
 
 Development, CI and production administration should use the same declared runtime definition. The Python version used by Shopstack is independent of the PHP version used by a deployed application.
 

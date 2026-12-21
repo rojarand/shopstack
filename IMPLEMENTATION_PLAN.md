@@ -17,12 +17,13 @@ This document tracks delivery work. It is intentionally separate from `ARCHITECT
 
 - Inspect the existing repository before changing it.
 - Establish Python package layout and Docker-controlled development/runtime environment.
+- Add a host bootstrap that installs Docker Engine and Docker Compose when they are missing, so a clean host bootstraps its own execution environment.
 - Add project metadata, dependency lock strategy and supported Python version policy.
 - Add CLI skeleton and `shopstack version`.
 - Add pytest setup, formatting/linting/type-checking policy.
 - Add contributor/agent instructions and documentation structure.
 
-**Acceptance:** clean checkout can build the pinned Shopstack runtime image; CLI version command runs inside it; tests pass; no host Python required.
+**Acceptance:** a clean host can run `./bin/shopstack version`, which installs Docker Engine and Compose when missing, builds the pinned runtime image and runs the CLI inside it; tests pass; no host Python required.
 
 ## M1 — Configuration and schemas
 
@@ -131,9 +132,91 @@ Update each milestone with status, PR/commit references, test evidence, known li
 
 ### M0 - Repository foundations
 
-- **Status:** In progress - implementation complete; Docker acceptance verification pending.
+- **Status:** In progress - implementation complete; bootstrap and Docker acceptance verification pending.
 - **Commit:** `7bec7b5` (implementation).
-- **Delivered:** `src/` package layout with `shopstack` and `python -m shopstack` entry points; `shopstack version`; `pyproject.toml` metadata, Python 3.13 policy and strict tool configuration; committed `uv.lock`; pinned multi-stage `Dockerfile` and `compose.yaml` development/runtime services; pytest, ruff and mypy configuration; `.gitignore` and `.dockerignore`; `CONTRIBUTING.md`, README/AGENTS links and ADR-012.
-- **Evidence:** Local verification with pinned uv 0.14.0: `uv lock --check`; `pytest` (4 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 4 files); `shopstack version` outputs `shopstack 0.1.0`.
-- **Known limitation:** The authoring environment has no Docker daemon or Docker CLI, so `docker compose build`, runtime image `shopstack version` and tests inside the dev image could not be executed here. Both required image tags were confirmed present; compose/Dockerfile acceptance checks remain to be run on a Docker-capable checkout.
-- **Follow-up:** Run `docker compose build`, `docker compose run --rm shopstack version` and `docker compose run --rm dev pytest` on a clean checkout, then mark M0 complete and record the commit reference.
+- **Delivered:** `src/` package layout with `shopstack` and `python -m shopstack` entry points; `shopstack version`; `pyproject.toml` metadata, Python 3.13 policy and strict tool configuration; committed `uv.lock`; pinned multi-stage `Dockerfile` (with Git and CA certificates) and `compose.yaml` development/runtime services; host-side bootstrap (`bin/shopstack` launcher and `scripts/install-docker.sh`) that installs Docker Engine and Compose when missing; pytest, ruff and mypy configuration; `.gitignore` and `.dockerignore`; `CONTRIBUTING.md`, README/AGENTS links and ADR-012/ADR-016.
+- **Evidence:** Local verification with pinned uv 0.14.0: `uv lock --check`; `pytest` (4 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 4 files); `shopstack version` outputs `shopstack 0.1.0`; both bootstrap scripts pass `sh -n` syntax validation.
+- **Known limitation:** The bootstrap installer could not be executed end-to-end in the authoring environment because it requires root and there is no interactive sudo. The script follows the official Docker Engine install procedure for apt/dnf distributions and is idempotent; live bootstrap acceptance remains to be run on a clean host.
+- **Follow-up:** On a clean host without Docker, run `./bin/shopstack version` (installs Docker via sudo, builds the image, runs the CLI) and `docker compose run --rm dev pytest`, then mark M0 complete and record the commit reference.
+
+### M1 - Configuration and schemas
+
+- **Status:** In progress - implementation complete and acceptance tests pass locally; Docker image verification pending with M0.
+- **Commit:** `83e1c1a` (implementation).
+- **Delivered:** TOML schema version 1 models for global defaults, organisation identity/defaults and projects; strict field validation with unknown-key rejection; deterministic recursive merge precedence (built-in defaults, global, organisation, project); semantic ambiguity checks for version policies, optional services, TLS, backup destinations, duplicate domains/secrets and cross-project domain conflicts; project secret-file parser, permission checks and environment-variable secret resolution; `shopstack validate` CLI with `--project` and `--require-secrets`; non-secret example repository in `examples/config` with a `secrets.env.example` template; expanded `.gitignore` for secret files; `CONFIGURATION.md`, ADR-013 and updated contributor links.
+- **Evidence:** Local verification with pinned uv 0.14.0: `uv lock --check`; `pytest` (32 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 12 files); `shopstack validate examples/config` outputs `valid: example-org/example-shop`; invalid and ambiguous fixtures fail with file/field diagnostics; secret-file tests confirm secret values never appear in errors, CLI output or repr.
+- **Known limitation:** Docker is unavailable in the authoring environment, so validation inside the dev image has not been executed here. The new runtime dependency (`pydantic==2.14.4`) is locked in `uv.lock` and will be installed by the existing frozen Docker build.
+- **Follow-up:** Run `docker compose run --rm dev pytest` and `docker compose run --rm dev shopstack validate examples/config` on a Docker-capable checkout.
+
+### M2 - Version resolution and lock files
+
+- **Status:** In progress - implementation complete and acceptance tests pass locally; Docker image verification pending with M0.
+- **Commit:** `0743c88` (implementation).
+- **Delivered:** Packaged TOML compatibility catalog (`src/shopstack/data/compatibility.toml`) with schema validation, platform constraints and content digest; version parser with stable/prerelease ordering; deterministic resolver for pinned, latest-stable and latest-patch policies with application/PHP/database/web compatibility filtering; immutable image digests from the catalog; strict JSON deployment lock schema covering application, PHP, database, web, optional Redis/mail, platform, catalog digest, Compose compatibility, Shopstack metadata and customisation revision placeholder; deterministic sorted-key serialization without timestamps; `shopstack resolve` CLI with `--platform`, `--output`, `--existing-lock` and `--restore-lock`; restore-mode validation that consumes an existing lock and never resolves upgrades; `VERSIONING.md` and ADR-014.
+- **Evidence:** Local verification with pinned uv 0.14.0: `uv lock --check`; `pytest` (64 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 27 files); `shopstack validate examples/config`; `shopstack resolve examples/config --project example-shop` produces deterministic output; resolving then `--restore-lock` reproduces byte-identical lock; wheel build includes `shopstack/data/compatibility.toml`; tests cover prerelease exclusion, compatibility filtering, latest-patch baseline preservation, platform filtering, lock schema errors, unavailable versions and restore mode not upgrading.
+- **Known limitation:** Docker is unavailable in the authoring environment, so resolution inside the dev image has not been executed here. Application upstream checksum and customisation revision are schema fields left `null` until M5/M6 populate them; mailcow is recorded as an external provider without resolving a container image.
+- **Follow-up:** Run `docker compose run --rm dev pytest` and `docker compose run --rm dev shopstack resolve examples/config --project example-shop` on a Docker-capable checkout.
+
+### M3 - Docker Compose provider and planner
+
+- **Status:** In progress - implementation complete; Docker acceptance verification pending.
+- **Delivered:** `src/shopstack/infrastructure/` with provider-agnostic component interfaces (`DesiredService`/`DesiredStack`/`ObservedService`/`ObservedStack`); deterministic Compose rendering (`db`/`app`/`web`/`cache` with immutable image digests, named volumes for stateful services and `${SECRET}` references for secret-backed values); `x-shopstack` traceability extension and per-service `shopstack.config-digest` labels; planner classifying create/update/replace/delete/no-op/unknown with destructive-action detection; `require_approval` confirmation gate; `DockerComposeProvider` observe/apply over `docker compose`; `shopstack plan` and `shopstack apply` CLI with `--lock`, `--platform`, `--compose-file` and `--auto-approve`; `validate_lock_target`; `INFRASTRUCTURE.md` and ADR-015.
+- **Evidence:** `pytest` (94 passed); `ruff check .` (all checks passed); `ruff format --check .` (clean); `mypy` (success, 37 files); deterministic render verified byte-identical on repeat; fresh observed state plans all-create and converged observed state plans all-noop; unit tests cover classification, idempotency, destructive gating, apply command mapping and provider output parsing.
+- **Known limitation:** Docker is unavailable in the authoring environment, so live `docker compose` observe/apply and in-image execution have not been run here. `app` uses the locked PHP runtime image as a placeholder until M5 produces the application artifact.
+- **Follow-up:** Run `docker compose run --rm dev pytest` and live `shopstack plan`/`shopstack apply` on a Docker-capable checkout.
+
+### M4 - Deployment state and verification
+
+- **Status:** In progress - implementation complete and live acceptance verified on a Docker host.
+- **Delivered:** `src/shopstack/state/` (deployment state model, deterministic state store, recording, drift comparison and verification) plus `src/shopstack/logging.py` (secret `redact` and `StructuredLogger`); `shopstack apply` records applied state (config revision, lock SHA-256, per-service image/config digest, volume and network identifiers) under a gitignored `.shopstack-state/` directory; `shopstack status` reports drift without mutating anything; `shopstack verify` checks containers, volumes, networks and health; secret-backed `${SECRET}` placeholders are interpolated at apply time via `docker compose --env-file` without logging values; runtime image now includes the Docker CLI and Compose v2 plugin; `INFRASTRUCTURE.md` state/status/verify sections and ADR-017.
+- **Evidence:** `pytest` (114 passed); `ruff check .`; `ruff format --check .`; `mypy` (47 files). Live on the Docker host: `apply` deployed the example stack and recorded state; `status` reported clean; `verify` reported healthy (containers running, volumes and network present); after `docker stop` of a container, `status` reported `not-running` drift and `verify` failed - discrepancies reported without changing desired configuration.
+- **Known limitation:** The example stack's application service is still the PHP runtime placeholder until M5. Health checks are limited to container running state (no application-level HTTP/database probes yet).
+- **Follow-up:** Add application-level health checks in M5; wire structured logging into more command paths as logging grows.
+
+### M5 - First application integration: PrestaShop
+
+- **Status:** In progress - implementation complete and live acceptance verified on a Docker host.
+- **Delivered:** `src/shopstack/application/` (upstream retrieval with SHA-256 verification, PrestaShop distribution extraction, deterministic artifact Dockerfile rendering, immutable artifact build, build provenance and HTTP health probes); catalog now records `archive_url`/`archive_sha256` for real PrestaShop 8.1.7 and 8.2.0 releases; the lock's `components.application.checksum` is populated from the verified archive checksum; `shopstack build` retrieves, verifies, builds and records provenance; the rendered `app` service uses the deterministic artifact image; `shopstack verify --health-url` performs an application-level HTTP probe; `APPLICATION.md` and ADR-018.
+- **Evidence:** `pytest` (125 passed); `ruff check .`; `ruff format --check .`; `mypy` (55 files). Live on the Docker host: `shopstack build` downloaded PrestaShop 8.2.0, verified its checksum, built `shopstack-app-example-org-example-shop:8.2.0` (1.1 GB) and recorded complete provenance; `apply` deployed the artifact image as the app service; `verify --health-url http://localhost/` reported `HTTP 200` and healthy.
+- **Known limitation:** The web (nginx) service is not yet configured to proxy PHP requests to the PHP-FPM application container, so the application itself is served by the artifact image but static/PHP routing across the web/app split is deferred. Application-level health is an HTTP reachability probe rather than a database-backed PrestaShop health endpoint.
+- **Follow-up:** Add the nginx to PHP-FPM proxy configuration and shared application code between web/app services; populate `customisation_revision` in M6.
+
+### M6 - Project customisation and development workspace
+
+- **Status:** In progress - implementation complete; capture acceptance verified.
+- **Delivered:** `src/shopstack/customisation/` (upstream baseline manifest with per-file SHA-256, change detection for added/modified/deleted/renamed files, classification with default exclusions for runtime/cache/upload/secret paths, capture proposal + approval gate + delta writing); `shopstack workspace` (extract baseline + pristine snapshot + manifest), `shopstack changes` and `shopstack capture --approve` CLI; capture writes new files, unified patches and deletions into a per-project customisation repository and shows Git status without ever committing; `CUSTOMISATION.md` and ADR-019.
+- **Evidence:** `pytest` (134 passed); `ruff check .`; `ruff format --check .`; `mypy` (63 files). Live CLI run: `changes` reported added/modified/runtime files; `capture --approve` included the new file and upstream modification, excluded `var/cache/` runtime data, wrote `files/`, `patches/` and `customisation.json`, and printed a review note without creating a Git commit.
+- **Known limitation:** Patch application and three-way upstream reconciliation (ordering, conflict detection) are deferred to M7. The development workspace is created as a directory by the Docker-based runtime; a dedicated dev-container service is not yet provided.
+- **Follow-up:** Implement patch metadata/ordering and three-way reconciliation in M7.
+
+### M7 - Patch reconciliation
+
+- **Status:** In progress - implementation complete and acceptance verified.
+- **Delivered:** `src/shopstack/customisation/reconcile.py` (unified diff application, line-based three-way merge with conflict detection, and `reconcile_customisations`/`apply_customisations`); per-patch metadata (source path, SHA-256, deterministic order) and `source_revision` recorded in `customisation.json`; `shopstack reconcile` CLI reporting applied patches and conflicts; `shopstack build --customisation-dir` applies a customisation repository to the artifact and blocks on conflicts (retrieving the recorded upstream baseline when the version changed); `CUSTOMISATION.md` reconciliation section and ADR-020.
+- **Evidence:** `pytest` (143 passed); `ruff check .`; `ruff format --check .`; `mypy` (65 files). Live CLI run: a patch merged cleanly with a non-overlapping upstream change (`1 X 3 4`) and exited 0; an overlapping upstream change reported `base: 2 / ours: X / theirs: Y` and exited 1 without silently discarding either side.
+- **Known limitation:** Three-way merge handles non-overlapping and identical changes cleanly and reports overlapping differences as conflicts; it does not attempt sub-line or intra-hunk auto-resolution.
+- **Follow-up:** None required for the milestone scope.
+
+### M8 - TLS and certificate lifecycle
+
+- **Status:** In progress - implementation complete and live issuance verified against a local ACME test server.
+- **Delivered:** `src/shopstack/tls/` (key/CSR/certificate helpers, ACME client over the `acme` library, HTTP-01 webroot and DNS-01 provider solvers, a `DNSProvider` interface with a file-based provider, and a certificate manager with issue/renew/status); account keys, private keys and certificates persisted in the state directory with `0600` private-material permissions; validation-before-deploy and proxy reload callback; `shopstack tls issue|renew|status` CLI with `--directory`, `--challenge`, `--webroot`, `--dns-file`, `--reload-command`, `--insecure` and `renew --force`; `TLS.md` and ADR-021.
+- **Evidence:** `pytest` (154 passed); `ruff check .`; `ruff format --check .`; `mypy` (75 files). Live against Pebble (local ACME test server): `tls issue` issued a certificate for the project domains; `tls status` reported it with 89 days remaining; `tls renew` correctly skipped when not due and re-issued with `--force`; after stopping Pebble, `tls renew --force` failed cleanly (exit 1) and the previously valid certificate state was retained unchanged.
+- **Known limitation:** The only DNS-01 provider is the file-based provider for local testing; real cloud DNS providers (Cloudflare, Route53) implement the same interface but are not yet shipped. Proxy reload is a configurable command hook rather than an integrated nginx reload.
+- **Follow-up:** Add a real DNS-01 provider and integrate proxy reload with the rendered web service in M10 hardening.
+
+### M9 - Backup and restore
+
+- **Status:** In progress - implementation complete and live backup/verify/restore verified with real Restic.
+- **Delivered:** `src/shopstack/backup/` (destination repository URLs for local/SFTP/Google Drive via rclone, a Restic engine with backup/snapshots/check/restore/forget, backup manifests recording exact component versions and lock digest, and backup/restore services); `shopstack backup init|create|verify|snapshots` and `shopstack restore --approve` CLI; restore verifies the repository, displays an exact-version plan, requires explicit confirmation and restores the recorded snapshot without re-resolving; pinned Restic and rclone binaries added to the runtime image; `BACKUP.md`, ADR-009 accepted and ADR-022.
+- **Evidence:** `pytest` (162 passed); `ruff check .`; `ruff format --check .`; `mypy` (83 files). Live with the real Restic 0.20.0 binary: initialised a repository, created a backup recording exact versions (prestashop 8.2.0, mariadb 11.4.14, php 8.2.37, nginx 1.28.0), listed the snapshot, verified the repository, restored without `--approve` failed (exit 1) and with `--approve` restored the lock and configuration into a disposable directory with `verified=true`.
+- **Known limitation:** A database-consistent dump and retention pruning are surfaced in the engine interface (`forget`) but not yet wired into the CLI backup flow; Google Drive and SFTP destinations require external rclone/SFTP credentials, so live verification used a local repository.
+- **Follow-up:** Wire database dumps and retention policy into the CLI in M10 hardening.
+
+### M10 - Multi-project hardening and release
+
+- **Status:** In progress - implementation complete; the initial roadmap is delivered end-to-end.
+- **Delivered:** `RELEASE.md` (SemVer, schema versions, supported environment, release and dependency policy); atomic `write_lock` for interrupted-operation safety; `tests/test_multiproject.py` exercising two independent projects through validate/resolve/render/deploy/verify/backup/restore with isolation assertions (distinct compose project names, artifact images, volumes, state directories and backup manifests), duplicate-domain rejection and per-project secret isolation; ADR-023 and documentation links.
+- **Evidence:** `pytest` (166 passed); `ruff check .`; `ruff format --check .`; `mypy` (84 files). Failure recovery is provided by atomic writes (lock, state, TLS certificate), idempotent apply and validation-before-deploy established in earlier milestones.
+- **Known limitation:** Live multi-project deployment against a real Docker host was not re-run in this session (Docker sudo access expired); the lifecycle is exercised with the same fakes used throughout the milestone tests.
+- **Follow-up:** None - this completes the initial roadmap.

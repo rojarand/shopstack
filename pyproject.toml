@@ -8,16 +8,26 @@ version = "0.1.0"
 description = "Declarative, reproducible infrastructure and application deployment framework."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
-dependencies = []
+dependencies = [
+    "acme==5.12.1",
+    "cryptography==51.0.1",
+    "josepy==2.4.0",
+    "pydantic==2.14.4",
+    "pyyaml==6.0.5",
+]
 
 [project.scripts]
 shopstack = "shopstack.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shopstack"]
 
 [dependency-groups]
 dev = [
     "mypy==2.5.0",
     "pytest==9.2.0",
     "ruff==0.17.8",
+    "types-PyYAML==6.0.12.20261220",
 ]
 
 [tool.uv]

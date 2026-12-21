@@ -10,5 +10,18 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
-# Local environment files
+# Build artifacts
+dist/
+build/
+*.egg-info/
+
+# Generated deployment state
+.shopstack-state/
+
+# Secrets and local environment files
 .env
+.env.*
+!.env.example
+secrets.env
+*.secrets.env
+*.secrets.toml

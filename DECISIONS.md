@@ -50,11 +50,13 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Initial backup destinations are Google Drive and a remote Linux disk/host accessed securely.  
 **Rationale:** Provide an off-host cloud destination and an independently administered remote storage destination.
 
-## ADR-009 — Backup engine candidate
+## ADR-009 - Backup engine candidate
 
-**Status:** Proposed  
-**Decision:** Evaluate Restic as the common backup engine, using rclone for Google Drive and SFTP for remote Linux storage.  
-**Rationale:** One repository/verification/encryption model across destinations. Confirm operational suitability before committing implementation.
+**Status:** Accepted
+
+**Decision:** Use Restic as the common backup engine, with rclone for Google Drive and SFTP for remote Linux storage. Both binaries are pinned in the runtime image.
+
+**Rationale:** One repository/verification/encryption model across destinations; validated in M9.
 
 ## ADR-010 — Let's Encrypt lifecycle
 
@@ -75,3 +77,91 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Pin the Shopstack execution image to Python 3.13.5 (`python:3.13.5-slim-bookworm`) and manage locked dependencies with `uv` (`uv.lock` committed; Docker and CI use `uv sync --frozen`). Direct dependencies and the `uv` tool version are pinned exactly.
 
 **Rationale:** Reproducible execution does not depend on host Python or floating package resolution. Python upgrades are deliberate, reviewable changes across the image, metadata, lock file and tests.
+
+## ADR-013 - Configuration format and precedence
+
+**Status:** Accepted
+
+**Decision:** Store non-secret desired configuration in TOML with explicit `schema_version` values. Resolve in the deterministic order of built-in defaults, global defaults, organisation defaults and project settings, with recursive mapping merge and replacement of lists/scalars. Keep secrets in a separate project `secrets.env` file with restrictive permissions, with environment variables named after declared secrets as an additional source (file values take precedence), and never include secret values in diagnostics or output.
+
+**Rationale:** Standard-library TOML parsing avoids parser ambiguity, strict schemas catch unknown or mistyped fields, and a fixed layer order makes shared defaults predictable without allowing generated state or secrets to mix into desired configuration.
+
+## ADR-014 - Compatibility catalog and deterministic locks
+
+**Status:** Accepted
+
+**Decision:** Ship version compatibility metadata as a validated TOML catalog packaged with Shopstack. Resolve stable versions deterministically, record exact versions and immutable image digests in sorted-key JSON lock files without timestamps, and make restore mode validate and consume an existing lock without invoking version selection. `latest-patch` preserves the existing lock's major.minor when a baseline lock is supplied and behaves as latest stable for new locks.
+
+**Rationale:** Separating compatibility metadata from configuration and generated locks keeps desired state reviewable while producing reproducible outputs. Deterministic lock serialization allows byte-level comparison, and restore-time validation rejects unavailable or incompatible recorded versions instead of silently upgrading.
+
+## ADR-015 - Docker Compose provider and reconciliation planner
+
+**Status:** Accepted
+
+**Decision:** Represent infrastructure as provider-agnostic services (application, database, web, cache) rendered deterministically from a validated configuration and deployment lock into Docker Compose. Classify desired-vs-observed differences as create, update, replace, delete, no-op or unknown. Record a per-service configuration digest in container labels so repeated plans converge to no-op, and gate destructive actions (delete, replace) behind explicit confirmation.
+
+**Rationale:** A pure planner over normalized desired/observed state keeps idempotency testable without Docker. Container labels provide a reliable observed-configuration signal, and explicit confirmation prevents accidental destructive changes.
+
+## ADR-016 - Host bootstrap for Docker prerequisites
+
+**Status:** Accepted
+
+**Decision:** Shopstack ships a host-side POSIX shell bootstrap (`bin/shopstack` launcher and `scripts/install-docker.sh`) that detects a missing Docker Engine or Compose v2 plugin, installs them idempotently through the host package manager, builds the pinned runtime image, and then runs the CLI inside the container. The bootstrap does not require Python on the host.
+
+**Rationale:** Docker is Shopstack's execution prerequisite and is installed by Shopstack itself rather than treated as a separately provisioned dependency. A shell bootstrap resolves the ordering constraint (the containerized CLI cannot install its own host daemon) while preserving the no-host-Python rule. Installation is idempotent and requires explicit root privileges.
+
+## ADR-017 - Deployment state and drift detection
+
+**Status:** Accepted
+
+**Decision:** Record applied deployment state (project, platform, config revision, lock digest, per-service image/config digest and resource identifiers) as deterministic JSON in a state directory separate from desired configuration, together with the applied Compose file. `shopstack status` compares recorded state against live state and reports drift; `shopstack verify` checks container running state, volumes and networks, both without changing desired configuration.
+
+**Rationale:** Recording what was applied makes discrepancies observable and auditable, and keeping generated state in a gitignored directory preserves the separation between desired configuration and generated state.
+
+## ADR-018 - Application artifact build pipeline
+
+**Status:** Accepted
+
+**Decision:** Build the PrestaShop application as an immutable image by retrieving the pinned upstream archive, verifying its SHA-256, extracting it into a clean build context, layering it onto the locked PHP runtime image with a deterministic Dockerfile, and recording provenance (upstream URL/checksum, base image, artifact image/digest, customisation revision, tooling versions). The rendered application service uses the deterministic artifact image name, and health checks use an HTTP probe integrated into `shopstack verify`.
+
+**Rationale:** Immutable artifacts make the deployed application runtime reproducible and auditable, matching the upstream archive to its verified checksum and the recorded lock.
+
+## ADR-019 - Project customisation capture
+
+**Status:** Accepted
+
+**Decision:** Capture project customisations as deltas from a pinned upstream baseline. A development workspace holds the extracted baseline and a manifest of file digests; `shopstack changes` detects added/modified/deleted/renamed files; `shopstack capture` proposes classifications, excludes runtime/cache/upload/secret paths by default, and writes approved deltas (new files, unified patches, deletions) into a per-project customisation repository without committing.
+
+**Rationale:** Deltas keep customisation repositories small and reviewable, and never auto-committing keeps every captured change explicit and auditable.
+
+## ADR-020 - Patch reconciliation
+
+**Status:** Accepted
+
+**Decision:** Store each captured patch with metadata (source path, SHA-256 checksum, deterministic application order) and the upstream baseline version/checksum it was made against. Reconcile patches against a new baseline by applying them directly where the context still matches, falling back to a line-based three-way merge (base/ours/theirs); report conflicts explicitly and block builds on unresolved conflicts.
+
+**Rationale:** Deterministic ordering and explicit conflict reporting ensure customisations are never silently dropped or silently accepted during upstream upgrades.
+
+## ADR-021 - TLS certificate lifecycle
+
+**Status:** Accepted
+
+**Decision:** Manage TLS through ACME (Let's Encrypt and compatible test servers) with pluggable HTTP-01 and DNS-01 challenge solvers behind interfaces. Persist account keys, private keys and issued certificates in the project state directory with restrictive permissions; validate a renewed certificate before deploying and reloading the proxy, and never replace a valid certificate on renewal failure.
+
+**Rationale:** A pluggable challenge model supports both challenge types and local test servers, while validation-before-deploy and restrictive storage keep renewal safe and secrets protected.
+
+## ADR-022 - Backup and restore subsystem
+
+**Status:** Accepted
+
+**Decision:** Back up a project's lock, state and configuration through Restic, recording a manifest of exact component versions, lock digest and datasets. Verify the repository before restore, require explicit confirmation for the destructive restore, and restore the exact recorded snapshot without re-resolving versions.
+
+**Rationale:** A manifest with exact versions makes restores auditable and prevents silent upgrades; verification and explicit confirmation keep the destructive restore safe.
+
+## ADR-023 - Release and compatibility policy
+
+**Status:** Accepted
+
+**Decision:** Version Shopstack with Semantic Versioning, carry explicit `schema_version` values on configuration, lock, catalog and backup-manifest files, pin the supported Python, Docker and platform environment, and record image digests and a committed dependency lock for reproducibility.
+
+**Rationale:** Explicit schema versions and a pinned environment make compatibility guarantees auditable and keep restores reproducible across releases.
