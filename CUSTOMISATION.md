@@ -24,7 +24,7 @@ docker run --rm -it -v "$(pwd)/workspace:/var/www/html" \
 `shopstack changes` compares the working copy against the baseline manifest and reports added, modified, deleted and renamed files:
 
 ```sh
-docker compose run --rm dev shopstack changes --workspace-dir workspace
+./bin/shopstack changes --workspace-dir workspace
 ```
 
 ## Capturing changes
@@ -39,7 +39,7 @@ docker compose run --rm dev shopstack changes --workspace-dir workspace
 6. show the Git status for review and commit.
 
 ```sh
-docker compose run --rm dev shopstack capture \
+./bin/shopstack capture \
   --workspace-dir workspace \
   --customisation-dir customisation \
   --approve
@@ -82,7 +82,7 @@ When the upstream baseline changes, `shopstack reconcile` applies each patch to 
 3. overlapping changes that differ are reported as conflicts.
 
 ```sh
-docker compose run --rm dev shopstack reconcile \
+./bin/shopstack reconcile \
   --customisation-dir customisation \
   --old-baseline-dir old-baseline \
   --new-baseline-dir new-baseline

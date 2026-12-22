@@ -10,9 +10,15 @@ Shopstack installs its own execution prerequisites. Provide required secrets as 
 ./bin/shopstack install
 ```
 
-The launcher detects a missing or unusable Docker Engine/Compose v2 plugin, runs `scripts/install-docker.sh` (via `sudo` when not root), starts the Docker daemon if needed, adds the current user to the `docker` group, and builds the pinned runtime image. It is idempotent and safe to re-run. Unsupported distributions fail with an actionable error instead of being guessed. Subsequent commands run through the same launcher, for example `./bin/shopstack version`.
+The launcher detects a missing or unusable Docker Engine/Compose v2 plugin, runs `scripts/install-docker.sh` (via `sudo` when not root), starts the Docker daemon if needed, adds the current user to the `docker` group, installs host nginx through `scripts/install-nginx.sh` when nginx is missing, and builds the pinned runtime image. It reports the installed nginx version to the runtime CLI. It is idempotent and safe to re-run. Unsupported distributions fail with an actionable error instead of being guessed. Subsequent commands run through the same launcher, for example `./bin/shopstack version`.
 
-Host environment variables for declared project secrets and known settings (`SHOPSTACK_REVISION`, `RESTIC_PASSWORD`, `RCLONE_CONFIG`, DNS credentials) are forwarded into the runtime container without being printed.
+Host environment variables for declared project secrets and known settings (`SHOPSTACK_REVISION`, `RESTIC_PASSWORD`, `RCLONE_CONFIG`, DNS credentials) are forwarded into the runtime container without being printed. The launcher also forwards the installed host nginx version as `SHOPSTACK_NGINX_VERSION`.
+
+## Host nginx ingress
+
+Shopstack manages one shared host nginx instance outside project Compose stacks. Apply stages desired server blocks and TLS material in `<state-dir>/host-nginx/`; the host launcher synchronizes them into `/etc/nginx/conf.d/shopstack-*.conf` and `/etc/nginx/shopstack-tls/`, runs `nginx -t`, and reloads nginx only on success. On validation failure it restores the previous managed configuration and exits non-zero.
+
+Operators must not edit Shopstack-managed nginx files directly. Change project domains or TLS settings in Git, re-resolve the lock when the host nginx version changes, and re-apply. Inspect `shopstack status` for the recorded ingress port and configuration path and nginx logs for request handling.
 
 Do not install or rely on a host Python runtime.
 
@@ -60,7 +66,7 @@ Operators should monitor:
 - renewal job success/failure;
 - ACME challenge failures;
 - DNS/API credential validity for DNS-01;
-- proxy certificate deployment and reload health.
+- host nginx certificate deployment and reload health.
 
 A renewal failure must alert operators while retaining the currently valid certificate. Do not overwrite a working certificate with an invalid or incomplete renewal result.
 

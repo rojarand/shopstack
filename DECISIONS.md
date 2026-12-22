@@ -96,7 +96,7 @@ This file records durable decisions and their rationale. Superseded decisions sh
 
 ## ADR-015 - Docker Compose provider and reconciliation planner
 
-**Status:** Accepted
+**Status:** Accepted; web service portion superseded by ADR-024
 
 **Decision:** Represent infrastructure as provider-agnostic services (application, database, web, cache) rendered deterministically from a validated configuration and deployment lock into Docker Compose. Classify desired-vs-observed differences as create, update, replace, delete, no-op or unknown. Record a per-service configuration digest in container labels so repeated plans converge to no-op, and gate destructive actions (delete, replace) behind explicit confirmation.
 
@@ -165,3 +165,12 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Version Shopstack with Semantic Versioning, carry explicit `schema_version` values on configuration, lock, catalog and backup-manifest files, pin the supported Python, Docker and platform environment, and record image digests and a committed dependency lock for reproducibility.
 
 **Rationale:** Explicit schema versions and a pinned environment make compatibility guarantees auditable and keep restores reproducible across releases.
+
+
+## ADR-024 - Host nginx shared ingress
+
+**Status:** Accepted
+
+**Decision:** Run one host-installed nginx instance as the shared ingress for all projects on a host, outside project Docker Compose stacks. The bootstrap installs and starts nginx when missing and reports its installed version to the CLI. Deployment locks record the installed host nginx version, and resolution, apply and restore fail on a mismatch. Each project's application container serves HTTP internally on port 80 and publishes only a deterministic loopback port; rendered host nginx configuration routes the project's domains to that port and terminates TLS when enabled. Shopstack owns only its managed nginx files, validates with `nginx -t`, and reloads nginx only after successful validation.
+
+**Rationale:** Per-project nginx containers cannot share host ports `80` and `443` and duplicate TLS and routing concerns. A shared host reverse proxy matches multi-project hosting, keeps public ports in one place, lets the application artifact carry its own Apache/PHP runtime image, and preserves the no-host-Python rule through a small POSIX host helper. Recording and validating the installed host nginx version avoids silently changing the host package while keeping initial installation aligned with distro package management.

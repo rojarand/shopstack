@@ -8,6 +8,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from shopstack.ingress.models import DesiredIngress
+
 
 class ServiceKind(StrEnum):
     """Provider-agnostic component kinds."""
@@ -70,6 +72,7 @@ class DesiredStack(BaseModel):
     configuration_schema_version: int
     shopstack_version: str
     services: dict[str, DesiredService]
+    ingress: DesiredIngress | None = None
 
 
 class ObservedService(BaseModel):

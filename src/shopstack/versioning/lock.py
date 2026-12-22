@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from pydantic import ValidationError
 
-from shopstack.config.models import ApplicationType, ResolvedConfiguration
+from shopstack.config.models import ApplicationType, ResolvedConfiguration, WebServer
 from shopstack.versioning.catalog import LoadedCatalog
 from shopstack.versioning.errors import LockError
 from shopstack.versioning.models import (
@@ -167,6 +167,7 @@ def validate_lock_for_restore(
     *,
     target_platform: str,
     config: ResolvedConfiguration | None = None,
+    installed_web_server_version: str | None = None,
 ) -> DeploymentLock:
     """Validate an existing lock for restore without resolving newer versions."""
     errors: list[str] = []
@@ -187,6 +188,14 @@ def validate_lock_for_restore(
             f"lock uses compatibility catalog schema version "
             f"{lock.compatibility.catalog_schema_version} but loaded catalog is "
             f"schema version {catalog.catalog.schema_version}"
+        )
+    if (
+        installed_web_server_version is not None
+        and lock.components.web.version != installed_web_server_version
+    ):
+        errors.append(
+            f"lock records web server version '{lock.components.web.version}' but "
+            f"installed web server version is '{installed_web_server_version}'"
         )
     if config is not None and (
         lock.project.organisation_id != config.organisation_id
@@ -231,16 +240,9 @@ def validate_lock_for_restore(
         errors=errors,
     )
 
-    web_catalog = getattr(catalog.catalog.components, components.web.server)
-    _check_component(
-        catalog=catalog,
-        label=f"web server '{components.web.server}'",
-        version=components.web.version,
-        image=components.web.image,
-        releases=web_catalog.releases,
-        target_platform=target_platform,
-        errors=errors,
-    )
+    supported_web_servers = set(get_args(WebServer))
+    if components.web.server not in supported_web_servers:
+        errors.append(f"recorded web server '{components.web.server}' is not supported")
 
     if components.services.redis is not None:
         _check_component(
@@ -290,6 +292,7 @@ def load_lock_for_restore(
     *,
     target_platform: str,
     config: ResolvedConfiguration | None = None,
+    installed_web_server_version: str | None = None,
 ) -> DeploymentLock:
     """Load and validate an existing lock for restore mode."""
     lock = load_lock(path)
@@ -298,4 +301,5 @@ def load_lock_for_restore(
         catalog,
         target_platform=target_platform,
         config=config,
+        installed_web_server_version=installed_web_server_version,
     )

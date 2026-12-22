@@ -98,7 +98,7 @@ All settings sections are optional and inherit from earlier layers.
 - `application`: `type` (`prestashop`), `version_policy` (`latest-stable`, `latest-patch` or `pinned`), optional `version`. `version` is required when pinned and forbidden otherwise.
 - `runtime`: `php` in `major.minor` form; `memory_limit` such as `512M` or `2G`.
 - `database`: `engine` (`mariadb`, `mysql` or `postgresql`), `version_policy`, optional `version` with the same pinned rules as the application.
-- `web`: `server` (`nginx`).
+- `web`: `server` (`nginx`). Nginx is installed and managed on the host as the shared reverse proxy; it is not a project Compose service. Project domains are rendered into its managed server block and the installed host nginx version is recorded in the deployment lock.
 - `services.redis`: `enabled` (default `false`), `maxmemory`.
 - `services.mail`: `enabled` (default `false`), `provider` (`mailcow`), `host`. Provider and host are required when enabled and forbidden when disabled.
 - `tls`: `enabled` (default `false`), `provider` (`letsencrypt`), `challenge` (`http-01` or `dns-01`), `email`, optional `dns_provider`. Enabled TLS requires provider, challenge and email. `dns-01` requires `dns_provider`; `http-01` forbids it.
@@ -135,9 +135,9 @@ A value supplied in the file takes precedence over the environment. An empty val
 Validate a configuration repository with the CLI:
 
 ```sh
-docker compose run --rm dev shopstack validate examples/config
-docker compose run --rm dev shopstack validate examples/config --require-secrets
-docker compose run --rm dev shopstack validate --project example-shop /path/to/deployment-repo
+./bin/shopstack validate examples/config
+./bin/shopstack validate examples/config --require-secrets
+./bin/shopstack validate --project example-shop /path/to/deployment-repo
 ```
 
 Validation succeeds with exit code `0` and prints one `valid: <organisation>/<project>` line per project. Invalid configuration exits with code `1` and prints actionable diagnostics with the file path and field path to standard error without values.

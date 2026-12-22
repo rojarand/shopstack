@@ -21,7 +21,7 @@ def test_resolve_cli_emits_deterministic_lock(capsys: pytest.CaptureFixture[str]
     data = json.loads(first_out)
     assert data["components"]["application"]["version"] == "8.2.0"
     assert data["platform"] == "linux/amd64"
-    assert data["schema_version"] == 1
+    assert data["schema_version"] == 2
 
 
 def test_resolve_cli_writes_output_file_deterministically(tmp_path: Path) -> None:

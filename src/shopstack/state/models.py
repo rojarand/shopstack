@@ -21,6 +21,20 @@ class RecordedService(BaseModel):
     stateful: bool = False
 
 
+class RecordedIngress(BaseModel):
+    """Recorded host reverse-proxy configuration for one project."""
+
+    model_config = ConfigDict(frozen=True)
+
+    server: str
+    version: str
+    domains: list[str]
+    upstream_host: str
+    upstream_port: int
+    config_path: str
+    config_digest: str
+
+
 class DeploymentState(BaseModel):
     """Recorded applied configuration, lock and service identities."""
 
@@ -35,6 +49,7 @@ class DeploymentState(BaseModel):
     lock_sha256: str
     applied_at: str
     services: dict[str, RecordedService]
+    ingress: RecordedIngress | None = None
     volumes: list[str] = Field(default_factory=list)
     networks: list[str] = Field(default_factory=list)
 

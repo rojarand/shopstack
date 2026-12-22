@@ -16,7 +16,19 @@ def artifact_image_name(organisation_id: str, project_id: str, version: str) -> 
 
 def render_artifact_dockerfile(base_image: str) -> str:
     """Render a deterministic Dockerfile layering the application onto ``base_image``."""
-    return f"FROM {base_image}\nCOPY . /var/www/html/\nWORKDIR /var/www/html\n"
+    return (
+        f"FROM {base_image}\n"
+        "RUN a2enmod rewrite \\\n"
+        "    && printf '%s\\n' \\\n"
+        "        '<Directory /var/www/html>' \\\n"
+        "        '    AllowOverride All' \\\n"
+        "        '</Directory>' \\\n"
+        "        > /etc/apache2/conf-available/shopstack.conf \\\n"
+        "    && a2enconf shopstack\n"
+        "COPY . /var/www/html/\n"
+        "WORKDIR /var/www/html\n"
+        "EXPOSE 80\n"
+    )
 
 
 def extract_distribution(release_zip: Path, context_dir: Path) -> None:

@@ -17,7 +17,7 @@ from shopstack.versioning import (
     validate_lock_target,
     write_lock,
 )
-from tests.support import FIXTURE_CATALOG, fixture_catalog, write_config
+from tests.support import FIXTURE_CATALOG, TEST_NGINX_VERSION, fixture_catalog, write_config
 
 
 def _make_lock(
@@ -41,6 +41,7 @@ def _make_lock(
         platform="linux/amd64",
         shopstack_version="0.1.0",
         shopstack_revision="test-revision",
+        installed_web_server_version=TEST_NGINX_VERSION,
     )
 
 
@@ -223,4 +224,16 @@ def test_restore_mode_rejects_other_project_config(tmp_path: Path) -> None:
             fixture_catalog(),
             target_platform="linux/amd64",
             config=other_config,
+        )
+
+
+def test_restore_mode_rejects_installed_nginx_version_mismatch(tmp_path: Path) -> None:
+    lock = _make_lock(tmp_path)
+
+    with pytest.raises(LockError, match=r"installed web server version is '1\.29\.0'"):
+        validate_lock_for_restore(
+            lock,
+            fixture_catalog(),
+            target_platform="linux/amd64",
+            installed_web_server_version="1.29.0",
         )

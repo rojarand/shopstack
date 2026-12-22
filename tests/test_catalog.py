@@ -15,7 +15,7 @@ def test_builtin_catalog_loads_and_has_stable_digest() -> None:
 
     assert first.sha256 == second.sha256
     assert first.sha256.startswith("sha256:")
-    assert first.catalog.schema_version == 1
+    assert first.catalog.schema_version == 2
     assert "linux/amd64" in first.catalog.platforms.supported
     assert first.catalog.applications.prestashop.releases
     assert first.catalog.components.php.releases
@@ -39,7 +39,7 @@ def test_catalog_rejects_duplicate_release_versions(tmp_path: Path) -> None:
 [[components.php.releases]]
 version = "8.2.11"
 repository = "php"
-tag = "8.2.11-fpm"
+tag = "8.2.11-apache"
 digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 platforms = ["linux/amd64"]
 """

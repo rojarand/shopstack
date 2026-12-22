@@ -22,7 +22,7 @@ from shopstack.infrastructure import (
 )
 from shopstack.state import StateStore, lock_sha256, record_deployment_state, verify_state
 from shopstack.versioning import DeploymentLock, resolve_lock
-from tests.support import fixture_catalog, write_config
+from tests.support import TEST_NGINX_VERSION, fixture_catalog, write_config
 
 
 class _FakeBackupEngine:
@@ -68,6 +68,7 @@ def _resolve_and_render(
             platform="linux/amd64",
             shopstack_version="0.1.0",
             shopstack_revision="rev",
+            installed_web_server_version=TEST_NGINX_VERSION,
         )
         results[item.config.project_id] = (item.config, lock, render_stack(item.config, lock))
     return loaded, results
@@ -86,7 +87,8 @@ def test_two_projects_resolve_and_render_without_leakage(tmp_path: Path) -> None
     assert stack_a.compose_project_name != stack_b.compose_project_name
     assert stack_a.services["app"].image != stack_b.services["app"].image
     assert stack_a.services["db"].volumes != stack_b.services["db"].volumes
-    assert set(stack_a.services) == {"app", "cache", "db", "web"}
+    assert stack_a.services["app"].ports != stack_b.services["app"].ports
+    assert set(stack_a.services) == {"app", "cache", "db"}
 
 
 def test_two_projects_full_lifecycle_without_leakage(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 # Versioning and Deployment Locks
 
-**Status:** Lock and compatibility catalog schema version 1 (M2 baseline).
+**Status:** Lock and compatibility catalog schema version 2 (host nginx ingress transition).
 
 Shopstack resolves desired configuration into an exact deployment lock. The lock records immutable component versions and container image digests so the same deployment can be reproduced and restored later without silently upgrading components.
 
@@ -13,7 +13,7 @@ It records:
 - supported target platforms (`linux/amd64`, `linux/arm64`);
 - Docker Compose compatibility;
 - available application releases (`prestashop`) with supported PHP minors, database engines/minors and web servers;
-- available container image releases for `php`, `mariadb`, `mysql`, `postgresql`, `nginx` and `redis`, including exact image repository, tag, digest and supported platforms.
+- available container image releases for `php`, `mariadb`, `mysql`, `postgresql` and `redis`, including exact image repository, tag, digest and supported platforms. Nginx is host-installed and its version is recorded from the host rather than selected from container image catalog entries.
 
 Catalog validation rejects duplicate release versions, duplicate platforms, undeclared platforms, missing compatibility references and unknown fields. The catalog content SHA-256 digest is recorded in every lock so the metadata used for resolution is traceable.
 
@@ -28,7 +28,8 @@ Resolution rules:
 - The configured PHP minor selects the highest stable PHP patch in that minor.
 - The application candidate must support the configured PHP minor, database engine and web server. PrestaShop compatibility metadata is checked before selecting the database version.
 - The database version must be a stable release allowed by the selected application's supported database minors.
-- Web server and Redis versions resolve to the highest stable release available for the target platform.
+- Redis versions resolve to the highest stable release available for the target platform.
+- The configured web server is validated as supported; its exact version is the installed host nginx version reported by the host launcher, not a catalog image release.
 - Platform constraints filter image releases. A pinned version unavailable for the target platform fails instead of falling back.
 - Enabled mail configuration is recorded as an external provider/host without resolving a container image.
 
@@ -46,8 +47,11 @@ The schema records:
 - target `platform`;
 - compatibility catalog schema version, content digest and Docker Compose compatibility;
 - exact application type/version and optional checksum;
-- exact PHP, database and web server versions with immutable image repository/tag/digest references;
+- exact PHP and database versions with immutable image repository/tag/digest references;
+- exact installed host nginx version (no container image reference);
 - optional Redis version/image and configured external mail provider/host.
+
+The deployment lock schema version is `2` and the compatibility catalog schema version is `2`. Resolution reads the installed host nginx version reported by the host launcher and records it in `components.web.version`. Apply and restore reject a lock when the installed host nginx version differs from the recorded version. The application Apache/PHP runtime image is resolved and pinned with an immutable digest as before.
 
 Store generated locks separately from desired configuration, for example at `locks/<project-id>.lock.json` in the deployment repository. The lock must be retained or committed according to the deployment repository policy.
 
@@ -58,13 +62,13 @@ The application checksum is populated from the catalog's verified upstream archi
 Resolve and inspect a lock:
 
 ```sh
-docker compose run --rm dev shopstack resolve examples/config --project example-shop
+./bin/shopstack resolve examples/config --project example-shop
 ```
 
 Resolve for a target platform and write a lock file:
 
 ```sh
-docker compose run --rm dev shopstack resolve examples/config \
+./bin/shopstack resolve examples/config \
   --project example-shop \
   --platform linux/amd64 \
   --output locks/example-shop.lock.json
@@ -73,7 +77,7 @@ docker compose run --rm dev shopstack resolve examples/config \
 Update a lock with `latest-patch` policies, preserving the existing minor versions:
 
 ```sh
-docker compose run --rm dev shopstack resolve examples/config \
+./bin/shopstack resolve examples/config \
   --project example-shop \
   --existing-lock locks/example-shop.lock.json \
   --output locks/example-shop.lock.json
@@ -82,7 +86,7 @@ docker compose run --rm dev shopstack resolve examples/config \
 Validate an existing lock for restore mode without resolving upgrades:
 
 ```sh
-docker compose run --rm dev shopstack resolve examples/config \
+./bin/shopstack resolve examples/config \
   --project example-shop \
   --restore-lock locks/example-shop.lock.json \
   --platform linux/amd64
@@ -96,8 +100,9 @@ Restore mode consumes an existing lock and never runs version selection. It vali
 - project identity against the selected configuration when supplied;
 - target platform matches the lock and is supported by the catalog;
 - compatibility catalog schema compatibility;
-- every recorded version exists in the catalog;
-- every recorded image supports the target platform and matches the recorded digest;
+- every recorded container image version exists in the catalog;
+- every recorded container image supports the target platform and matches the recorded digest;
+- the recorded web server is supported and, when the installed host nginx version is supplied, matches the installed version;
 - the recorded application version is compatible with the recorded PHP, database and web server components.
 
 If a recorded version is unavailable, its digest does not match, or the target platform is incompatible, restore validation stops with an error. It never substitutes a newer version.

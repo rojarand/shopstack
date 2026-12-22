@@ -2,23 +2,23 @@
 
 **Status:** Let's Encrypt ACME lifecycle (M8 baseline).
 
-Shopstack manages TLS certificates through ACME (Let's Encrypt and compatible test servers). The configured `settings.tls` (provider, challenge type, email, DNS provider) drives the lifecycle; the project domains come from `domains`.
+Shopstack manages TLS certificates through ACME (Let's Encrypt and compatible test servers). The configured `settings.tls` (provider, challenge type, email, DNS provider) drives the lifecycle; the project domains come from `domains`. Host nginx is the TLS-terminating reverse proxy: when TLS is enabled, the managed server block redirects HTTP to HTTPS and references host certificate paths under `/etc/nginx/shopstack-tls/`. Applying a TLS-enabled project requires an issued certificate, and the host launcher stages and validates it with the rest of the nginx configuration before reloading.
 
 ## Challenge types
 
-- **HTTP-01** - served from a webroot at `/.well-known/acme-challenge/<token>`.
+- **HTTP-01** - served from a webroot at `/.well-known/acme-challenge/<token>`; host nginx exposes `/var/www/shopstack-acme` for this challenge path.
 - **DNS-01** - published as `_acme-challenge.<domain>` TXT records through a `DNSProvider` interface. The initial provider is a file-based provider (for local ACME test servers); real DNS providers implement the same interface.
 
 ## Commands
 
 ```sh
-docker compose run --rm dev shopstack tls issue examples/config \
+./bin/shopstack tls issue examples/config \
   --project example-shop
 
-docker compose run --rm dev shopstack tls renew examples/config \
+./bin/shopstack tls renew examples/config \
   --project example-shop
 
-docker compose run --rm dev shopstack tls status examples/config \
+./bin/shopstack tls status examples/config \
   --project example-shop
 ```
 
@@ -44,7 +44,7 @@ Options:
 Pebble is a local ACME test server that does not need a public domain or real DNS. Point `--directory` at a running Pebble instance and use `--insecure`:
 
 ```sh
-docker compose run --rm dev shopstack tls issue examples/config \
+./bin/shopstack tls issue examples/config \
   --project example-shop \
   --directory https://localhost:14000/dir --insecure \
   --webroot /tmp/webroot

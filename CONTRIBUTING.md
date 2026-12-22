@@ -3,21 +3,22 @@
 ## Prerequisites
 
 - Git.
-- Root or `sudo` access on the host for the one-time Docker installation.
+- Root or `sudo` access on the host for the one-time Docker and nginx installation.
 
 A host Python installation is **not** required and must not become a runtime or development requirement. All Shopstack commands, tests, linters and type checks run in the Docker-controlled environment.
 
-Docker Engine and the Docker Compose v2 plugin are installed by Shopstack itself. The host-side launcher runs `scripts/install-docker.sh` automatically when Docker is missing or the daemon is not usable, so a clean host can be bootstrapped with:
+Docker Engine, the Docker Compose v2 plugin and the host nginx reverse proxy are installed by Shopstack itself. The host-side launcher runs `scripts/install-docker.sh` automatically when Docker is missing or the daemon is not usable, and runs `scripts/install-nginx.sh` when nginx is missing, so a clean host can be bootstrapped with:
 
 ```sh
 ./bin/shopstack install
 ```
 
-The installer is idempotent and supports Debian/Ubuntu (apt), Fedora and the RHEL family (dnf). Unsupported distributions are reported with an actionable error. It also adds the invoking user to the `docker` group. Provide secrets through environment variables or a project `secrets.env` file; the launcher forwards host environment variables for declared secrets and known settings.
+The installers are idempotent and support Debian/Ubuntu (apt), Fedora and the RHEL family (dnf). Unsupported distributions are reported with an actionable error. The Docker installer also adds the invoking user to the `docker` group. Provide secrets through environment variables or a project `secrets.env` file; the launcher forwards host environment variables for declared secrets and known settings, and reports the installed host nginx version to the CLI as `SHOPSTACK_NGINX_VERSION`. After an apply the launcher synchronizes managed host nginx configuration and reloads nginx when validation succeeds.
 
 ## Repository layout
 
 - `src/shopstack/` - Python package and CLI.
+- `src/shopstack/ingress/` - host nginx rendering, loopback port allocation, version validation and staged files.
 - `src/shopstack/infrastructure/` - Docker Compose provider, planner and rendering.
 - `src/shopstack/state/` - deployment state recording, drift and verification.
 - `src/shopstack/application/` - application retrieval, artifact build and health checks.
@@ -27,6 +28,7 @@ The installer is idempotent and supports Debian/Ubuntu (apt), Fedora and the RHE
 - `tests/` - pytest test suite.
 - `Dockerfile` - pinned Python/uv runtime and development images.
 - `compose.yaml` - Docker Compose services used for development and CI.
+- `scripts/` - host-side installers for Docker and nginx and the managed nginx synchronization script.
 - `docker/` - helper scripts used inside the execution image.
 - `pyproject.toml` and `uv.lock` - package metadata, tool configuration and locked dependencies.
 - `*.md` - architecture, requirements, implementation plan, decisions and operational documentation.
@@ -54,10 +56,10 @@ Build the images directly:
 docker compose build
 ```
 
-Run the runtime CLI directly:
+Run the runtime CLI directly (commands that read the host nginx version require `SHOPSTACK_NGINX_VERSION` unless run through `./bin/shopstack`):
 
 ```sh
-docker compose run --rm shopstack version
+docker compose run --rm -e SHOPSTACK_NGINX_VERSION="$(nginx -v 2>&1 | sed -n 's/.*nginx\/\([0-9][0-9.]*\).*/\1/p')" shopstack version
 ```
 
 Run tests:

@@ -6,6 +6,7 @@ from shopstack.config import LoadedConfiguration, load_configuration
 from shopstack.versioning import LoadedCatalog, load_compatibility_catalog
 
 FIXTURE_CATALOG = Path(__file__).resolve().parent / "fixtures" / "compatibility.toml"
+TEST_NGINX_VERSION = "1.28.0"
 
 
 def fixture_catalog() -> LoadedCatalog:

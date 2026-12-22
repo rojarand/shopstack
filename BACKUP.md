@@ -20,16 +20,16 @@ A backup includes the project's deployment lock, deployment state directory and 
 
 ```sh
 # One-time repository initialisation.
-docker compose run --rm dev shopstack backup init --repository sftp:user@host:/backup
+./bin/shopstack backup init --repository sftp:user@host:/backup
 
 # Create a backup.
-docker compose run --rm dev shopstack backup create examples/config \
+./bin/shopstack backup create examples/config \
   --project example-shop --lock locks/example-shop.lock.json \
   --repository sftp:user@host:/backup
 
 # List and verify snapshots.
-docker compose run --rm dev shopstack backup snapshots --repository sftp:user@host:/backup
-docker compose run --rm dev shopstack backup verify --repository sftp:user@host:/backup
+./bin/shopstack backup snapshots --repository sftp:user@host:/backup
+./bin/shopstack backup verify --repository sftp:user@host:/backup
 ```
 
 Set `RESTIC_PASSWORD` in the environment before running (it flows into the runtime image). The Restic repository is encrypted with this password.
@@ -48,7 +48,7 @@ Restore is guarded:
 4. the exact snapshot is restored without re-resolving versions.
 
 ```sh
-docker compose run --rm dev shopstack restore \
+./bin/shopstack restore \
   --repository sftp:user@host:/backup \
   --snapshot <snapshot-id> \
   --target /tmp/restored \

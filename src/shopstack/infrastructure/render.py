@@ -9,6 +9,7 @@ import yaml
 from shopstack.application.prestashop import artifact_image_name
 from shopstack.config.models import ResolvedConfiguration
 from shopstack.infrastructure.components import DesiredService, DesiredStack, ServiceKind
+from shopstack.ingress import render_ingress
 from shopstack.versioning.models import DeploymentLock
 
 _DB_DATA_PATHS = {
@@ -68,6 +69,7 @@ def render_stack(config: ResolvedConfiguration, lock: DeploymentLock) -> Desired
         stateful=True,
     )
 
+    ingress = render_ingress(config, lock)
     app_environment = {
         "APP_ENV": "production",
         "DB_HOST": "db",
@@ -85,15 +87,8 @@ def render_stack(config: ResolvedConfiguration, lock: DeploymentLock) -> Desired
         ),
         kind=ServiceKind.APPLICATION,
         environment=app_environment,
+        ports=[f"{ingress.upstream_host}:{ingress.upstream_port}:80"],
         depends_on=["db"],
-    )
-
-    services["web"] = DesiredService(
-        name="web",
-        image=components.web.image.reference,
-        kind=ServiceKind.WEB,
-        ports=["80:80"],
-        depends_on=["app"],
     )
 
     if components.services.redis is not None:
@@ -113,6 +108,7 @@ def render_stack(config: ResolvedConfiguration, lock: DeploymentLock) -> Desired
         configuration_schema_version=lock.configuration_schema_version,
         shopstack_version=lock.shopstack.version,
         services=services,
+        ingress=ingress,
     )
 
 
