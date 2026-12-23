@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from shopstack import __version__
 from shopstack.application import (
@@ -22,11 +26,13 @@ from shopstack.application import (
 )
 from shopstack.backup import (
     BackupError,
+    BackupManifest,
     BackupService,
     LiveDataCollector,
     ResticEngine,
     RestorePlan,
     RestoreService,
+    destination_repository_url,
     load_manifest,
     serialize_manifest,
 )
@@ -72,6 +78,7 @@ from shopstack.ingress import (
     validate_installed_nginx_version,
     write_ingress_files,
 )
+from shopstack.scheduling import due_slot
 from shopstack.state import (
     DeploymentState,
     DriftEntry,
@@ -93,6 +100,7 @@ from shopstack.tls import (
     TlsError,
 )
 from shopstack.versioning import (
+    DeploymentLock,
     VersioningError,
     find_application_release,
     load_compatibility_catalog,
@@ -521,10 +529,46 @@ def build_parser() -> argparse.ArgumentParser:
     create_parser.add_argument(
         "--lock", required=True, type=Path, help="Deployment lock produced by resolve."
     )
-    create_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    create_parser.add_argument(
+        "--destination",
+        help="Configured backup destination name to use.",
+    )
+    create_parser.add_argument(
+        "--repository",
+        help="Override the configured destination with an explicit Restic repository URL.",
+    )
     create_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
     create_parser.add_argument("--state-dir", type=Path, help="State directory.")
     create_parser.add_argument("--paths", nargs="*", type=Path, help="Additional paths to back up.")
+
+    scheduled_parser = backup_subparsers.add_parser(
+        "run-scheduled",
+        help="Create backups for projects whose configured schedule is due.",
+    )
+    scheduled_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    scheduled_parser.add_argument("--state-dir", type=Path, help="State directory.")
+    scheduled_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+    scheduled_parser.add_argument(
+        "--now",
+        help="Override current time for scheduling (ISO 8601, useful for testing).",
+    )
+    scheduled_parser.add_argument(
+        "--window-minutes",
+        type=int,
+        default=5,
+        help="Lookback window for due cron slots (default: 5).",
+    )
+    scheduled_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Run scheduled backups immediately regardless of schedule.",
+    )
 
     verify_parser = backup_subparsers.add_parser("verify", help="Verify a backup repository.")
     verify_parser.add_argument("--repository", required=True, help="Restic repository URL.")
@@ -1338,18 +1382,313 @@ def _backup_engine(args: argparse.Namespace) -> ResticEngine:
     return ResticEngine(args.repository, restic_bin=args.restic_bin)
 
 
+def _backup_engine_for(
+    args: argparse.Namespace,
+    repository: str,
+    *,
+    password: str | None = None,
+) -> ResticEngine:
+    return ResticEngine(repository, restic_bin=args.restic_bin, password=password)
+
+
+def _resolve_backup_repository(
+    configuration: ResolvedConfiguration,
+    args: argparse.Namespace,
+) -> tuple[str, str | None]:
+    if args.repository is not None and args.destination is not None:
+        raise BackupError("--repository and --destination cannot be used together")
+    if args.repository is not None:
+        return str(args.repository), None
+
+    destinations = configuration.settings.backup.destinations
+    if not destinations:
+        raise BackupError(
+            "no backup destination is configured; pass --repository or configure "
+            "settings.backup.destinations"
+        )
+    if args.destination is not None:
+        for destination in destinations:
+            if destination.name == args.destination:
+                return destination_repository_url(destination), destination.name
+        available = ", ".join(destination.name for destination in destinations)
+        raise BackupError(
+            f"backup destination '{args.destination}' is not configured; available: {available}"
+        )
+    if len(destinations) == 1:
+        destination = destinations[0]
+        return destination_repository_url(destination), destination.name
+    available = ", ".join(destination.name for destination in destinations)
+    raise BackupError(
+        f"multiple backup destinations are configured; select one with --destination "
+        f"(available: {available})"
+    )
+
+
+def _restic_password(loaded: LoadedConfiguration) -> str | None:
+    secret_file = loaded.secret_file
+    if secret_file is None:
+        return None
+    for name in ("RESTIC_PASSWORD", "BACKUP_ENCRYPTION_KEY"):
+        if name in secret_file.names:
+            return secret_file.get(name)
+    return None
+
+
+def _backup_paths(
+    args: argparse.Namespace,
+    configuration: ResolvedConfiguration,
+    lock_path: Path,
+    state_dir: Path,
+) -> list[str]:
+    paths = [str(lock_path)]
+    if state_dir.exists():
+        paths.append(str(state_dir))
+    for candidate in (
+        args.root / "global.toml",
+        args.root / "organisation.toml",
+        args.root / "projects" / configuration.project_id / "project.toml",
+    ):
+        if candidate.exists():
+            paths.append(str(candidate))
+    extra_paths = getattr(args, "paths", None)
+    if extra_paths:
+        paths.extend(str(path) for path in extra_paths)
+    return paths
+
+
+@contextmanager
+def _backup_live_data(
+    args: argparse.Namespace,
+    loaded: LoadedConfiguration,
+    configuration: ResolvedConfiguration,
+    lock: DeploymentLock,
+    state_dir: Path,
+) -> Iterator[list[str]]:
+    datasets = ["config", "lock", "state"]
+    temp_compose: Path | None = None
+    staging = state_dir / "backup" / "staging"
+    store = StateStore(_state_dir(args))
+    state = store.load(configuration.organisation_id, configuration.project_id)
+    try:
+        if state is not None:
+            compose_text = store.load_compose(
+                configuration.organisation_id,
+                configuration.project_id,
+            )
+            if compose_text is None:
+                raise BackupError("recorded compose file is missing; cannot collect live data")
+            temp_compose = _write_temp_compose(compose_text)
+            if staging.exists():
+                shutil.rmtree(staging)
+            staging.mkdir(parents=True)
+            app_volumes = state.services["app"].volumes if "app" in state.services else []
+            env_file = loaded.secret_file.path if loaded.secret_file is not None else None
+            collector = LiveDataCollector(
+                temp_compose,
+                state.compose_project_name,
+                env_file=env_file,
+            )
+            collector.collect(
+                engine=lock.components.database.engine,
+                app_volumes=app_volumes,
+                destination_dir=staging,
+            )
+            datasets.extend(["database", "application-data"])
+        yield datasets
+    finally:
+        if temp_compose is not None:
+            temp_compose.unlink(missing_ok=True)
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _create_backup_snapshot(
+    args: argparse.Namespace,
+    loaded: LoadedConfiguration,
+    configuration: ResolvedConfiguration,
+    lock: DeploymentLock,
+    lock_path: Path,
+    state_dir: Path,
+    repository: str,
+    manifest_filename: str,
+    datasets: list[str],
+) -> tuple[BackupManifest, Path]:
+    engine = _backup_engine_for(
+        args,
+        repository,
+        password=_restic_password(loaded),
+    )
+    project = f"{configuration.organisation_id}/{configuration.project_id}"
+    components = {
+        "application": (
+            f"{lock.components.application.type} {lock.components.application.version}"
+        ),
+        "php": lock.components.php.version,
+        "database": (f"{lock.components.database.engine} {lock.components.database.version}"),
+        "web": f"{lock.components.web.server} {lock.components.web.version}",
+    }
+    manifest = BackupService(engine).create(
+        project=project,
+        paths=_backup_paths(args, configuration, lock_path, state_dir),
+        repository=repository,
+        lock_sha256=lock_sha256(lock),
+        config_revision=_detect_config_revision(args.root),
+        components=components,
+        datasets=datasets,
+    )
+    manifest_dir = state_dir / "backup"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = manifest_dir / manifest_filename
+    manifest_path.write_text(serialize_manifest(manifest), encoding="utf-8")
+    return manifest, manifest_path
+
+
+def _scheduled_moment(now_value: str | None, configuration: ResolvedConfiguration) -> datetime:
+    if now_value is None:
+        moment = datetime.now(UTC)
+    else:
+        text = now_value.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError as exc:
+            raise BackupError(f"invalid --now value '{now_value}': {exc}") from exc
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+    timezone_name = configuration.settings.backup.timezone
+    if timezone_name is not None:
+        return moment.astimezone(ZoneInfo(timezone_name))
+    local_zone = datetime.now().astimezone().tzinfo or UTC
+    return moment.astimezone(local_zone)
+
+
+def _schedule_state_path(state_dir: Path) -> Path:
+    return state_dir / "backup" / "schedule.json"
+
+
+def _read_schedule_slot(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise BackupError(f"cannot read backup schedule state {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise BackupError(f"invalid backup schedule state in {path}")
+    value = data.get("last_slot")
+    return str(value) if value is not None else None
+
+
+def _write_schedule_slot(path: Path, slot: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(
+        json.dumps({"last_slot": slot}, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+
+
+def _run_backup_scheduled(args: argparse.Namespace) -> int:
+    try:
+        loaded_projects = load_configuration(args.root)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    status = 0
+    for item in loaded_projects:
+        configuration = item.config
+        backup_settings = configuration.settings.backup
+        if not backup_settings.enabled:
+            continue
+        schedule = backup_settings.schedule
+        if schedule is None:
+            continue
+        try:
+            moment = _scheduled_moment(args.now, configuration)
+            slot = due_slot(
+                schedule,
+                moment,
+                window_minutes=args.window_minutes,
+            )
+        except (BackupError, ValueError) as exc:
+            _print_error(exc)
+            status = 1
+            continue
+        if slot is None and not args.force:
+            continue
+        effective_slot = slot if slot is not None else moment.replace(second=0, microsecond=0)
+        slot_key = effective_slot.isoformat(timespec="minutes")
+        state_dir = _state_dir(args) / configuration.organisation_id / configuration.project_id
+        schedule_path = _schedule_state_path(state_dir)
+        try:
+            if not args.force and _read_schedule_slot(schedule_path) == slot_key:
+                continue
+            lock_path = args.root / "locks" / f"{configuration.project_id}.lock.json"
+            if not lock_path.is_file():
+                raise VersioningError(
+                    f"lock file for project '{configuration.project_id}' not found at "
+                    f"{lock_path}; resolve the project first"
+                )
+            lock = load_lock(lock_path)
+            if (
+                lock.project.organisation_id != configuration.organisation_id
+                or lock.project.project_id != configuration.project_id
+            ):
+                raise VersioningError("lock does not match the selected project")
+            destinations = backup_settings.destinations
+            all_ok = True
+            with _backup_live_data(args, item, configuration, lock, state_dir) as datasets:
+                for destination in destinations:
+                    manifest_filename = (
+                        "backup-manifest.json"
+                        if len(destinations) == 1
+                        else f"backup-manifest-{destination.name}.json"
+                    )
+                    try:
+                        manifest, _manifest_path = _create_backup_snapshot(
+                            args,
+                            item,
+                            configuration,
+                            lock,
+                            lock_path,
+                            state_dir,
+                            destination_repository_url(destination),
+                            manifest_filename,
+                            datasets,
+                        )
+                        print(
+                            f"scheduled backup: {configuration.organisation_id}/"
+                            f"{configuration.project_id} -> {destination.name}: "
+                            f"{manifest.snapshot_id}"
+                        )
+                    except _CLI_ERRORS as exc:
+                        _print_error(exc)
+                        status = 1
+                        all_ok = False
+            if all_ok:
+                _write_schedule_slot(schedule_path, slot_key)
+        except _CLI_ERRORS as exc:
+            _print_error(exc)
+            status = 1
+    return status
+
+
 def _run_backup(args: argparse.Namespace) -> int:
     try:
-        engine = _backup_engine(args)
-        if args.backup_command == "init":
-            engine.init()
-            print(f"initialized repository: {args.repository}")
-            return 0
-        if args.backup_command == "verify":
-            engine.check()
-            print("backup verified")
-            return 0
-        if args.backup_command == "snapshots":
+        if args.backup_command == "run-scheduled":
+            return _run_backup_scheduled(args)
+        if args.backup_command in ("init", "verify", "snapshots"):
+            engine = _backup_engine(args)
+            if args.backup_command == "init":
+                engine.init()
+                print(f"initialized repository: {args.repository}")
+                return 0
+            if args.backup_command == "verify":
+                engine.check()
+                print("backup verified")
+                return 0
             snapshots = engine.snapshots()
             for snapshot in snapshots:
                 print(f"  {snapshot.id}  {snapshot.time}  {snapshot.hostname}")
@@ -1358,6 +1697,7 @@ def _run_backup(args: argparse.Namespace) -> int:
 
         loaded = _load_single(args.root, args.project_id)
         configuration = loaded.config
+        repository, destination_name = _resolve_backup_repository(configuration, args)
         lock = load_lock(args.lock)
         if (lock.project.organisation_id, lock.project.project_id) != (
             configuration.organisation_id,
@@ -1365,82 +1705,25 @@ def _run_backup(args: argparse.Namespace) -> int:
         ):
             raise VersioningError("lock does not match the selected project")
 
-        project = f"{configuration.organisation_id}/{configuration.project_id}"
-        paths = [str(args.lock)]
         state_dir = _state_dir(args) / configuration.organisation_id / configuration.project_id
-        if state_dir.exists():
-            paths.append(str(state_dir))
-        for candidate in (
-            args.root / "global.toml",
-            args.root / "organisation.toml",
-            args.root / "projects" / configuration.project_id / "project.toml",
-        ):
-            if candidate.exists():
-                paths.append(str(candidate))
-        paths.extend(str(path) for path in (args.paths or []))
-
-        components = {
-            "application": (
-                f"{lock.components.application.type} {lock.components.application.version}"
-            ),
-            "php": lock.components.php.version,
-            "database": (f"{lock.components.database.engine} {lock.components.database.version}"),
-            "web": f"{lock.components.web.server} {lock.components.web.version}",
-        }
-
-        datasets = ["config", "lock", "state"]
-        temp_compose: Path | None = None
-        staging = state_dir / "backup" / "staging"
-        store = StateStore(_state_dir(args))
-        state = store.load(configuration.organisation_id, configuration.project_id)
-        try:
-            if state is not None:
-                compose_text = store.load_compose(
-                    configuration.organisation_id,
-                    configuration.project_id,
-                )
-                if compose_text is None:
-                    raise BackupError("recorded compose file is missing; cannot collect live data")
-                temp_compose = _write_temp_compose(compose_text)
-                if staging.exists():
-                    shutil.rmtree(staging)
-                staging.mkdir(parents=True)
-                app_volumes = state.services["app"].volumes if "app" in state.services else []
-                env_file = loaded.secret_file.path if loaded.secret_file is not None else None
-                collector = LiveDataCollector(
-                    temp_compose,
-                    state.compose_project_name,
-                    env_file=env_file,
-                )
-                collector.collect(
-                    engine=lock.components.database.engine,
-                    app_volumes=app_volumes,
-                    destination_dir=staging,
-                )
-                datasets.extend(["database", "application-data"])
-
-            manifest = BackupService(engine).create(
-                project=project,
-                paths=paths,
-                repository=args.repository,
-                lock_sha256=lock_sha256(lock),
-                config_revision=_detect_config_revision(args.root),
-                components=components,
-                datasets=datasets,
+        with _backup_live_data(args, loaded, configuration, lock, state_dir) as datasets:
+            manifest, manifest_path = _create_backup_snapshot(
+                args,
+                loaded,
+                configuration,
+                lock,
+                args.lock,
+                state_dir,
+                repository,
+                "backup-manifest.json",
+                datasets,
             )
-
-            manifest_dir = state_dir / "backup"
-            manifest_dir.mkdir(parents=True, exist_ok=True)
-            manifest_path = manifest_dir / "backup-manifest.json"
-            manifest_path.write_text(serialize_manifest(manifest), encoding="utf-8")
-        finally:
-            if temp_compose is not None:
-                temp_compose.unlink(missing_ok=True)
-            shutil.rmtree(staging, ignore_errors=True)
     except _CLI_ERRORS as exc:
         _print_error(exc)
         return 1
 
+    if destination_name is not None:
+        print(f"destination: {destination_name}")
     print(f"backup created: {manifest.snapshot_id}")
     print(f"datasets: {', '.join(manifest.datasets)}")
     print(f"manifest recorded: {manifest_path}")

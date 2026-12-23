@@ -20,7 +20,7 @@ Every topic has exactly one canonical document. Other documents link to it inste
 | Application integration | `APPLICATION.md` | PrestaShop artifact build, runtime image, entrypoint behaviour, persistent paths, provenance and health probes. |
 | Customisations | `CUSTOMISATION.md` | Workspace, change detection, capture, exclusions, patch metadata and reconciliation. |
 | TLS | `TLS.md` | Certificate lifecycle, challenge types and paths, certificate command reference and renewal schedule installation. |
-| Backup and restore | `BACKUP.md` | Backup destinations, backup set and live data collection, backup/restore command reference and restore behaviour. |
+| Backup and restore | `BACKUP.md` | Backup destinations, backup set and live data collection, scheduled backups, backup/restore command reference and restore behaviour. |
 | Operations | `OPERATIONS.md` | Host bootstrap procedure and new-shop runbook, plus operator checklists that are not subsystem reference material. |
 | Release policy | `RELEASE.md` | Versioning policy, schema compatibility, supported environment and release process. |
 | Development workflow | `CONTRIBUTING.md` | Host prerequisites pointer, repository layout, dependency policy, development commands and quality gates. |

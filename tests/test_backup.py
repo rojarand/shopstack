@@ -18,6 +18,7 @@ from shopstack.backup import (
     build_manifest,
     compose_exec_argv,
     database_dump_command,
+    destination_repository_url,
     load_manifest,
     repository_url,
     serialize_manifest,
@@ -248,3 +249,193 @@ def test_live_data_collector_reports_command_failure(tmp_path: Path) -> None:
 
     with pytest.raises(BackupError, match="unsupported database engine"):
         database_dump_command("sqlite")
+
+
+def test_destination_repository_url_builds_from_configuration() -> None:
+    from shopstack.config.models import BackupDestinationSettings
+
+    sftp = BackupDestinationSettings(
+        name="remote",
+        type="sftp",
+        user="backup",
+        host="backup.example.com",
+        path="/srv/backups/shop",
+        required_secrets=["BACKUP_KEY"],
+    )
+    drive = BackupDestinationSettings(
+        name="cloud",
+        type="google-drive",
+        remote="gdrive",
+        path="shopstack/shop",
+        required_secrets=["BACKUP_KEY"],
+    )
+
+    assert destination_repository_url(sftp) == "sftp:backup@backup.example.com:/srv/backups/shop"
+    assert destination_repository_url(drive) == "rclone:gdrive:shopstack/shop"
+
+
+def test_cli_backup_create_resolves_configured_destination(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from shopstack.cli import main
+    from shopstack.versioning import resolve_lock, write_lock
+    from tests.support import TEST_NGINX_VERSION, fixture_catalog, write_config
+
+    write_config(tmp_path)
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "BACKUP_KEY"
+purpose = "Backup encryption"
+
+[settings.backup]
+enabled = true
+schedule = "0 2 * * *"
+
+[[settings.backup.destinations]]
+name = "remote"
+type = "sftp"
+user = "backup"
+host = "backup.example.com"
+path = "/srv/backups/shop"
+required_secrets = ["BACKUP_KEY"]
+""",
+        encoding="utf-8",
+    )
+
+    from shopstack.config import load_configuration
+
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    lock = resolve_lock(
+        config,
+        fixture_catalog(),
+        platform="linux/amd64",
+        shopstack_version="0.1.0",
+        shopstack_revision="rev",
+        installed_web_server_version=TEST_NGINX_VERSION,
+    )
+    lock_path = tmp_path / "locks" / "shop.lock.json"
+    write_lock(lock, lock_path)
+    restic = tmp_path / "fake-restic"
+    restic.write_text(
+        '#!/bin/sh\nprintf \'%s\\n\' \'{"message_type":"summary","snapshot_id":"snap-1"}\'\n',
+        encoding="utf-8",
+    )
+    restic.chmod(0o755)
+
+    assert (
+        main(
+            [
+                "backup",
+                "create",
+                str(tmp_path),
+                "--project",
+                "shop",
+                "--lock",
+                str(lock_path),
+                "--restic-bin",
+                str(restic),
+            ]
+        )
+        == 0
+    )
+
+    captured = capsys.readouterr()
+    assert "destination: remote" in captured.out
+    assert "backup created: snap-1" in captured.out
+    assert (
+        tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "backup-manifest.json"
+    ).is_file()
+
+
+def test_cli_scheduled_backup_runs_due_project_once(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from shopstack.cli import main
+    from shopstack.config import load_configuration
+    from shopstack.versioning import resolve_lock, write_lock
+    from tests.support import TEST_NGINX_VERSION, fixture_catalog, write_config
+
+    write_config(tmp_path)
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "BACKUP_KEY"
+purpose = "Backup encryption"
+
+[settings.backup]
+enabled = true
+schedule = "0 2 * * *"
+timezone = "UTC"
+
+[[settings.backup.destinations]]
+name = "remote"
+type = "sftp"
+user = "backup"
+host = "backup.example.com"
+path = "/srv/backups/shop"
+required_secrets = ["BACKUP_KEY"]
+""",
+        encoding="utf-8",
+    )
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    lock = resolve_lock(
+        config,
+        fixture_catalog(),
+        platform="linux/amd64",
+        shopstack_version="0.1.0",
+        shopstack_revision="rev",
+        installed_web_server_version=TEST_NGINX_VERSION,
+    )
+    write_lock(lock, tmp_path / "locks" / "shop.lock.json")
+    restic = tmp_path / "fake-restic"
+    restic.write_text(
+        "#!/bin/sh\n"
+        "printf '%s\\n' "
+        '\'{"message_type":"summary","snapshot_id":"snap-scheduled"}\'\n',
+        encoding="utf-8",
+    )
+    restic.chmod(0o755)
+
+    args = [
+        "backup",
+        "run-scheduled",
+        str(tmp_path),
+        "--restic-bin",
+        str(restic),
+        "--now",
+        "2026-01-01T02:00:00Z",
+    ]
+    assert main(args) == 0
+    captured = capsys.readouterr()
+    assert "scheduled backup: org/shop -> remote: snap-scheduled" in captured.out
+    assert (
+        tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "backup-manifest.json"
+    ).is_file()
+    schedule_state = tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "schedule.json"
+    assert "2026-01-01T02:00+00:00" in schedule_state.read_text(encoding="utf-8")
+
+    assert main(args) == 0
+    assert capsys.readouterr().out == ""
+
+    assert (
+        main(
+            [
+                "backup",
+                "run-scheduled",
+                str(tmp_path),
+                "--restic-bin",
+                str(restic),
+                "--now",
+                "2026-01-01T09:00:00Z",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == ""

@@ -380,6 +380,9 @@ def test_backup_destination_secret_must_be_declared(tmp_path: Path) -> None:
         [[settings.backup.destinations]]
         name = "remote"
         type = "sftp"
+        user = "backup"
+        host = "backup.example.com"
+        path = "/srv/backups/shop"
         required_secrets = ["BACKUP_KEY", "BACKUP_SSH_KEY"]
         """,
     )
@@ -390,3 +393,112 @@ def test_backup_destination_secret_must_be_declared(tmp_path: Path) -> None:
     message = str(exc_info.value)
     assert "BACKUP_SSH_KEY" in message
     assert "is not declared in project secrets" in message
+
+
+def test_backup_destination_location_fields_are_validated(tmp_path: Path) -> None:
+    _organisation(tmp_path)
+    _write(
+        tmp_path / "projects" / "shop" / "project.toml",
+        """
+        schema_version = 1
+        id = "shop"
+        name = "Example Shop"
+        organisation = "org"
+        domains = ["shop.example.com"]
+
+        [[secrets]]
+        name = "BACKUP_KEY"
+        purpose = "Backup encryption"
+
+        [settings.backup]
+        enabled = true
+        schedule = "0 2 * * *"
+
+        [[settings.backup.destinations]]
+        name = "remote"
+        type = "sftp"
+        required_secrets = ["BACKUP_KEY"]
+        """,
+    )
+
+    with pytest.raises(ConfigurationError) as exc_info:
+        load_configuration(tmp_path)
+
+    message = str(exc_info.value)
+    assert "settings.backup.destinations[0].user: is required" in message
+    assert "settings.backup.destinations[0].host: is required" in message
+    assert "settings.backup.destinations[0].path: is required" in message
+
+
+def test_backup_destination_google_drive_location_fields_are_validated(tmp_path: Path) -> None:
+    _organisation(tmp_path)
+    _write(
+        tmp_path / "projects" / "shop" / "project.toml",
+        """
+        schema_version = 1
+        id = "shop"
+        name = "Example Shop"
+        organisation = "org"
+        domains = ["shop.example.com"]
+
+        [[secrets]]
+        name = "BACKUP_KEY"
+        purpose = "Backup encryption"
+
+        [settings.backup]
+        enabled = true
+        schedule = "0 2 * * *"
+
+        [[settings.backup.destinations]]
+        name = "cloud"
+        type = "google-drive"
+        remote = "gdrive"
+        path = "backups/shop"
+        user = "not-allowed"
+        required_secrets = ["BACKUP_KEY"]
+        """,
+    )
+
+    with pytest.raises(ConfigurationError) as exc_info:
+        load_configuration(tmp_path)
+
+    message = str(exc_info.value)
+    assert "settings.backup.destinations[0].user: must not be set" in message
+
+
+def test_backup_schedule_and_timezone_are_validated(tmp_path: Path) -> None:
+    _organisation(tmp_path)
+    _write(
+        tmp_path / "projects" / "shop" / "project.toml",
+        """
+        schema_version = 1
+        id = "shop"
+        name = "Example Shop"
+        organisation = "org"
+        domains = ["shop.example.com"]
+
+        [[secrets]]
+        name = "BACKUP_KEY"
+        purpose = "Backup encryption"
+
+        [settings.backup]
+        enabled = true
+        schedule = "not-a-cron"
+        timezone = "Mars/Olympus"
+
+        [[settings.backup.destinations]]
+        name = "remote"
+        type = "sftp"
+        user = "backup"
+        host = "backup.example.com"
+        path = "/srv/backups/shop"
+        required_secrets = ["BACKUP_KEY"]
+        """,
+    )
+
+    with pytest.raises(ConfigurationError) as exc_info:
+        load_configuration(tmp_path)
+
+    message = str(exc_info.value)
+    assert "settings.backup.schedule: is not a valid five-field cron expression" in message
+    assert "settings.backup.timezone: unknown timezone 'Mars/Olympus'" in message

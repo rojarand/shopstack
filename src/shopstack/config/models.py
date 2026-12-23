@@ -31,6 +31,19 @@ DnsProvider = Annotated[
     str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", min_length=1, max_length=63)
 ]
 BackupDestinationType = Literal["google-drive", "sftp"]
+BackupHost = Annotated[
+    str,
+    Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$"),
+]
+BackupRemote = Annotated[
+    str,
+    Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$"),
+]
+BackupPath = Annotated[str, Field(min_length=1, max_length=1024, pattern=r"^\S(?:.*\S)?$")]
+BackupUser = Annotated[
+    str,
+    Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$"),
+]
 DeploymentEnvironment = Literal["development", "staging", "production"]
 
 
@@ -102,10 +115,14 @@ class TlsSettings(SchemaBase):
 
 
 class BackupDestinationSettings(SchemaBase):
-    """A configured backup destination and its explicit secret references."""
+    """A configured backup destination, its location and secret references."""
 
     name: Identifier
     type: BackupDestinationType
+    remote: BackupRemote | None = None
+    user: BackupUser | None = None
+    host: BackupHost | None = None
+    path: BackupPath | None = None
     required_secrets: Annotated[list[SecretName], Field(min_length=1)]
 
 
@@ -114,6 +131,7 @@ class BackupSettings(SchemaBase):
 
     enabled: bool = False
     schedule: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    timezone: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     retention_days: Annotated[int, Field(ge=1, le=3650)] = 30
     destinations: list[BackupDestinationSettings] = Field(default_factory=list)
 

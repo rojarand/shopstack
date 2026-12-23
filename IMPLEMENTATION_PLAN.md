@@ -242,3 +242,15 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Added `DOCUMENTATION.md` with canonical document ownership and single-source-of-truth rules; rewrote `README.md` as an entry point and documentation map without duplicated procedures, commands or design principles; moved the new-shop workflow to one canonical runbook in `OPERATIONS.md` and replaced repeated command blocks and explanations across `CONFIGURATION.md`, `CONTRIBUTING.md`, `INFRASTRUCTURE.md`, `APPLICATION.md`, `TLS.md`, `ARCHITECTURE.md` and `AGENTS.md` with references to canonical sections.
 - **Evidence:** Project-wide searches confirm the new-shop scaffold example appears once, bootstrap commands appear once, and subsystem CLI command blocks live only in their owning documents; `pytest` (189 passed); `ruff check .`; `ruff format --check .`; `mypy` (97 files).
+
+## Backup destination locations
+
+- **Status:** Implemented on branch `feature/backup-destination-config`.
+- **Delivered:** Backup destination configuration now stores location fields required to derive repository URLs: `remote` and `path` for `google-drive`, and `user`, `host` and `path` for `sftp`; validation requires the correct fields per destination type and rejects fields belonging to the other type. `shopstack backup create` resolves the repository URL from a configured destination (`--destination`, automatic single destination, or explicit `--repository` override), and examples and documentation were updated.
+- **Evidence:** `pytest` (193 passed); `ruff check .`; `ruff format --check .`; `mypy` (97 files); project-wide documentation checks confirm configuration fields live in `CONFIGURATION.md` and backup command behaviour lives in `BACKUP.md`.
+
+## Periodic scheduled backups
+
+- **Status:** Implemented on branch `feature/backup-destination-config`.
+- **Delivered:** Added five-field cron parsing and due-slot evaluation with timezone support; backup configuration now validates cron schedules and optional IANA timezones; `shopstack backup run-scheduled` evaluates all backup-enabled projects, resolves configured destinations, uses `locks/<project>.lock.json`, tracks the last successful slot per project, writes per-destination manifests when multiple destinations exist, and resolves the Restic password from declared project secrets (`RESTIC_PASSWORD` or `BACKUP_ENCRYPTION_KEY`) with environment fallback; added `scripts/install-backup-timer.sh` for a systemd timer with cron fallback and `SHOPSTACK_SKIP_BUILD=1` launcher support; updated backup, configuration, operations, specification and documentation map.
+- **Evidence:** `pytest` (199 passed); `ruff check .`; `ruff format --check .`; `mypy` (99 files); `sh -n` passes for launcher and host scripts.

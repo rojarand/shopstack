@@ -104,7 +104,7 @@ All settings sections are optional and inherit from earlier layers.
 - `services.redis`: `enabled` (default `false`), `maxmemory`.
 - `services.mail`: `enabled` (default `false`), `provider` (`mailcow`), `host`. Provider and host are required when enabled and forbidden when disabled.
 - `tls`: `enabled` (default `false`), `provider` (`letsencrypt`), `challenge` (`http-01` or `dns-01`), `email`, optional `dns_provider`. Enabled TLS requires provider, challenge and email. `dns-01` requires `dns_provider`; `http-01` forbids it.
-- `backup`: `enabled` (default `false`), `schedule`, `retention_days` (1 to 3650, default 30), and `destinations`. Enabled backup requires a schedule and at least one destination. Each destination has `name`, `type` (`google-drive` or `sftp`) and `required_secrets`. Every referenced secret must be declared in the project's `secrets` list.
+- `backup`: `enabled` (default `false`), `schedule`, optional `timezone`, `retention_days` (1 to 3650, default 30), and `destinations`. Enabled backup requires a five-field cron `schedule` and at least one destination. `timezone` is an optional IANA timezone name; when omitted the host local timezone is used. Each destination has `name`, `type`, type-specific location fields and `required_secrets`. A `google-drive` destination requires `remote` and `path` and forbids `user` and `host`. An `sftp` destination requires `user`, `host` and `path` and forbids `remote`. Every referenced secret must be declared in the project's `secrets` list.
 - `resources`: optional `cpu_limit` (positive float) and `memory_limit`.
 - `deployment`: `environment` (`development`, `staging` or `production`), `keep_releases` (default 3), `require_destructive_confirmation` (default `true`).
 

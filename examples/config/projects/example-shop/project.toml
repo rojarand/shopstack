@@ -56,16 +56,22 @@ email = "ops@example.com"
 [settings.backup]
 enabled = true
 schedule = "0 2 * * *"
+timezone = "UTC"
 retention_days = 30
 
 [[settings.backup.destinations]]
 name = "google-drive"
 type = "google-drive"
+remote = "gdrive"
+path = "shopstack/example-shop"
 required_secrets = ["BACKUP_ENCRYPTION_KEY", "GOOGLE_DRIVE_CREDENTIALS"]
 
 [[settings.backup.destinations]]
 name = "remote-sftp"
 type = "sftp"
+user = "backup"
+host = "backup.example.com"
+path = "/srv/backups/example-shop"
 required_secrets = ["BACKUP_ENCRYPTION_KEY", "BACKUP_SFTP_PRIVATE_KEY"]
 
 [settings.resources]
