@@ -46,7 +46,7 @@ Shopstack is implemented in Python, but Python is not a host prerequisite. The s
 - the Shopstack package and CLI;
 - required utilities such as Git and Docker Compose integration tooling.
 
-Shopstack ships a host-side bootstrap (`bin/shopstack` launcher and `scripts/install-docker.sh`) that installs Docker Engine and the Docker Compose v2 plugin when they are missing, then builds and runs the pinned runtime image. The bootstrap is a POSIX shell script and does not require Python on the host. Shopstack may communicate with the Docker daemon through the supported Docker interface. The execution image and dependencies must be versioned and reproducible.
+Shopstack ships a host-side bootstrap (`bin/shopstack` launcher, `scripts/install-docker.sh` and `scripts/install-nginx.sh`) that installs Docker Engine, the Docker Compose v2 plugin and the host nginx reverse proxy when they are missing, then builds and runs the pinned runtime image. The bootstrap is a POSIX shell script and does not require Python on the host. Shopstack may communicate with the Docker daemon through the supported Docker interface. The execution image and dependencies must be versioned and reproducible.
 
 Development, CI and production administration should use the same declared runtime definition. The Python version used by Shopstack is independent of the PHP version used by a deployed application.
 
@@ -86,7 +86,7 @@ Typical project variables include:
 - application type and application version policy;
 - PHP/runtime requirements where applicable;
 - database selection and version policy;
-- web server/reverse proxy settings;
+- host nginx reverse proxy settings and project domains;
 - optional Redis/cache services;
 - mail integration (including optional external Mailcow integration);
 - SSL certificate strategy;
@@ -104,7 +104,7 @@ New deployments may resolve the latest compatible stable versions according to e
 - application integration and exact upstream application version/checksum;
 - PHP version;
 - database version;
-- web server and other component versions;
+- installed host web server version and other component versions;
 - Docker image references and immutable digests where available;
 - Docker Compose compatibility/version;
 - customisation repository revision;
@@ -174,12 +174,14 @@ Infrastructure components may include:
 
 - application runtime;
 - database;
-- Nginx or another supported web/reverse proxy;
+- a host-installed nginx shared reverse proxy managed outside project Compose stacks;
 - Redis/cache;
 - scheduled jobs/workers;
 - mail integration;
 - certificate management;
 - monitoring/health checks.
+
+Host nginx owns the public HTTP and HTTPS ports and routes each project's configured domains to that project's application container over a deterministic loopback port. Nginx is installed and managed on the host by the bootstrap and a host-side synchronization script, not as a project Compose service. The application container serves HTTP internally. Shopstack manages only its own nginx configuration files, validates with `nginx -t` before reload, and records the installed host nginx version in the deployment lock.
 
 The provider must use persistent volumes for data that must survive container replacement. It must not recreate stateful services unnecessarily when configuration is unchanged. Generated Compose files and deployment plans should be deterministic and traceable to their source configuration.
 
@@ -192,7 +194,7 @@ Requirements:
 - support for HTTP-01 and, where configured, DNS-01 challenges;
 - automatic renewal before expiry;
 - persistent certificate/account state with restrictive permissions;
-- safe delivery of renewed certificates to the relevant proxy/web server;
+- safe delivery of renewed certificates to the host nginx reverse proxy;
 - proxy reload/restart only when a certificate has successfully changed and validation passes;
 - expiry and renewal-failure monitoring;
 - support for multiple domains and subdomains;

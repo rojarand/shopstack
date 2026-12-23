@@ -7,10 +7,11 @@ import tomllib
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from pydantic import ValidationError
 
+from shopstack.config.models import WebServer
 from shopstack.versioning.errors import CatalogError
 from shopstack.versioning.models import (
     ApplicationCatalog,
@@ -46,7 +47,6 @@ def _component_map(catalog: CompatibilityCatalog) -> dict[str, ComponentCatalog]
         "mariadb": components.mariadb,
         "mysql": components.mysql,
         "postgresql": components.postgresql,
-        "nginx": components.nginx,
         "redis": components.redis,
     }
 
@@ -138,8 +138,9 @@ def _check_application_releases(
                         f"no releases exist for minor '{minor}'"
                     )
 
+        supported_web_servers = set(get_args(WebServer))
         for server_index, server in enumerate(release.supported_web_servers):
-            if server not in component_map:
+            if server not in supported_web_servers:
                 errors.append(
                     f"{source}: {label}.supported_web_servers[{server_index}]: "
                     f"unknown web server '{server}'"

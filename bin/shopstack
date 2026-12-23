@@ -10,6 +10,8 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 INSTALLER="$REPO_ROOT/scripts/install-docker.sh"
+NGINX_INSTALLER="$REPO_ROOT/scripts/install-nginx.sh"
+NGINX_SYNC="$REPO_ROOT/scripts/sync-nginx.sh"
 
 if ! command -v docker >/dev/null 2>&1 \
     || ! docker compose version >/dev/null 2>&1 \
@@ -20,6 +22,21 @@ if ! command -v docker >/dev/null 2>&1 \
     else
         sudo "$INSTALLER"
     fi
+fi
+
+if ! command -v nginx >/dev/null 2>&1; then
+    echo "nginx is missing; installing it..." >&2
+    if [ "$(id -u)" -eq 0 ]; then
+        "$NGINX_INSTALLER"
+    else
+        sudo "$NGINX_INSTALLER"
+    fi
+fi
+
+NGINX_VERSION=$(nginx -v 2>&1 | sed -n 's/.*nginx\/\([0-9][0-9.]*\).*/\1/p' | head -n 1)
+if [ -z "$NGINX_VERSION" ]; then
+    echo "error: could not determine installed nginx version." >&2
+    exit 1
 fi
 
 # A newly added docker group membership does not apply to the current shell.
@@ -105,25 +122,60 @@ if [ -n "$DOCKER_GID" ]; then
     GROUP_ADD="--group-add $DOCKER_GID"
 fi
 
-# shellcheck disable=SC2086
-if [ "$USE_SUDO" -eq 1 ]; then
-    exec sudo docker run --rm \
-        --user "$(id -u):$(id -g)" \
-        $GROUP_ADD \
-        -v /var/run/docker.sock:/var/run/docker.sock \
-        -v "$REPO_ROOT:/workspace" \
-        -w /workspace \
-        $ENV_FLAGS \
-        shopstack:0.1.0 \
-        "$@"
-else
-    exec docker run --rm \
-        --user "$(id -u):$(id -g)" \
-        $GROUP_ADD \
-        -v /var/run/docker.sock:/var/run/docker.sock \
-        -v "$REPO_ROOT:/workspace" \
-        -w /workspace \
-        $ENV_FLAGS \
-        shopstack:0.1.0 \
-        "$@"
+run_cli() {
+    # shellcheck disable=SC2086
+    if [ "$USE_SUDO" -eq 1 ]; then
+        sudo docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            $GROUP_ADD \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$REPO_ROOT:/workspace" \
+            -w /workspace \
+            -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
+            $ENV_FLAGS \
+            shopstack:0.1.0 \
+            "$@"
+    else
+        # shellcheck disable=SC2086
+        docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            $GROUP_ADD \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$REPO_ROOT:/workspace" \
+            -w /workspace \
+            -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
+            $ENV_FLAGS \
+            shopstack:0.1.0 \
+            "$@"
+    fi
+}
+
+needs_nginx_sync() {
+    desired="$REPO_ROOT/.shopstack-state/host-nginx"
+    [ -d "$desired" ] || return 1
+    if [ ! -f "$desired/.synced" ]; then
+        return 0
+    fi
+    for file in "$desired"/conf.d/*.conf "$desired"/tls/*; do
+        [ -f "$file" ] || continue
+        if [ "$file" -nt "$desired/.synced" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+set +e
+run_cli "$@"
+STATUS=$?
+set -e
+
+if [ "$STATUS" -eq 0 ] && needs_nginx_sync; then
+    if [ "$(id -u)" -eq 0 ]; then
+        "$NGINX_SYNC" "$REPO_ROOT"
+    else
+        sudo "$NGINX_SYNC" "$REPO_ROOT"
+    fi
+    STATUS=$?
 fi
+exit "$STATUS"

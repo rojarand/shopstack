@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 
 [platforms]
 supported = ["linux/amd64", "linux/arm64"]
@@ -45,28 +45,28 @@ supported_web_servers = ["nginx"]
 [[components.php.releases]]
 version = "8.2.10"
 repository = "php"
-tag = "8.2.10-fpm"
+tag = "8.2.10-apache"
 digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 platforms = ["linux/amd64", "linux/arm64"]
 
 [[components.php.releases]]
 version = "8.2.11"
 repository = "php"
-tag = "8.2.11-fpm"
+tag = "8.2.11-apache"
 digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 platforms = ["linux/amd64", "linux/arm64"]
 
 [[components.php.releases]]
 version = "8.2.12-rc1"
 repository = "php"
-tag = "8.2.12-rc1-fpm"
+tag = "8.2.12-rc1-apache"
 digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 platforms = ["linux/amd64", "linux/arm64"]
 
 [[components.php.releases]]
 version = "8.3.0"
 repository = "php"
-tag = "8.3.0-fpm"
+tag = "8.3.0-apache"
 digest = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
 platforms = ["linux/amd64", "linux/arm64"]
 
@@ -109,22 +109,6 @@ version = "16.16"
 repository = "postgres"
 tag = "16.16-bookworm"
 digest = "sha256:9999999999999999999999999999999999999999999999999999999999999999"
-platforms = ["linux/amd64", "linux/arm64"]
-
-[components.nginx]
-
-[[components.nginx.releases]]
-version = "1.28.0"
-repository = "nginx"
-tag = "1.28.0-bookworm"
-digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-platforms = ["linux/amd64", "linux/arm64"]
-
-[[components.nginx.releases]]
-version = "1.29.0"
-repository = "nginx"
-tag = "1.29.0-bookworm"
-digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 platforms = ["linux/amd64", "linux/arm64"]
 
 [components.redis]

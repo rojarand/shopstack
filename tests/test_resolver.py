@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from shopstack.versioning import DeploymentLock, VersioningError, resolve_lock
-from tests.support import fixture_catalog, write_config
+from tests.support import TEST_NGINX_VERSION, fixture_catalog, write_config
 
 
 def _resolve(
@@ -41,6 +41,7 @@ def _resolve(
         platform=platform,
         shopstack_version="0.1.0",
         shopstack_revision="test-revision",
+        installed_web_server_version=TEST_NGINX_VERSION,
         existing_lock=existing_lock,
     )
 
@@ -52,12 +53,12 @@ def test_pinned_resolution_records_exact_versions_and_images(tmp_path: Path) -> 
     assert lock.components.application.checksum is None
     assert lock.components.php.version == "8.2.11"
     assert lock.components.php.image.reference == (
-        "php:8.2.11-fpm@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        "php:8.2.11-apache@sha256:2222222222222222222222222222222222222222222222222222222222222222"
     )
     assert lock.components.database.engine == "mariadb"
     assert lock.components.database.version == "11.4.2"
     assert lock.components.web.server == "nginx"
-    assert lock.components.web.version == "1.29.0"
+    assert lock.components.web.version == "1.28.0"
     assert lock.components.services.redis is not None
     assert lock.components.services.redis.version == "7.2.2"
     assert lock.components.services.mail is None

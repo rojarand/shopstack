@@ -6,7 +6,7 @@ import hashlib
 from datetime import UTC, datetime
 
 from shopstack.infrastructure import DesiredStack, compose_document
-from shopstack.state.models import DeploymentState, RecordedService
+from shopstack.state.models import DeploymentState, RecordedIngress, RecordedService
 from shopstack.versioning import DeploymentLock, serialize_lock
 
 
@@ -41,6 +41,17 @@ def record_deployment_state(
     # recorded resource identifiers must match the names it actually creates.
     volumes = [f"{stack.compose_project_name}_{key}" for key in sorted(document.get("volumes", {}))]
     networks = sorted(document.get("networks", {}))
+    ingress = None
+    if stack.ingress is not None:
+        ingress = RecordedIngress(
+            server=stack.ingress.server,
+            version=stack.ingress.version,
+            domains=list(stack.ingress.domains),
+            upstream_host=stack.ingress.upstream_host,
+            upstream_port=stack.ingress.upstream_port,
+            config_path=stack.ingress.config_path,
+            config_digest=stack.ingress.config_digest,
+        )
 
     return DeploymentState(
         schema_version=1,
@@ -52,6 +63,7 @@ def record_deployment_state(
         lock_sha256=lock_sha256(lock),
         applied_at=applied_at if applied_at is not None else _now_iso(),
         services=services,
+        ingress=ingress,
         volumes=volumes,
         networks=networks,
     )

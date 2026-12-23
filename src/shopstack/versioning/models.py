@@ -61,7 +61,6 @@ class ComponentsCatalog(SchemaBase):
     mariadb: ComponentCatalog
     mysql: ComponentCatalog
     postgresql: ComponentCatalog
-    nginx: ComponentCatalog
     redis: ComponentCatalog
 
 
@@ -126,7 +125,7 @@ class CatalogPlatformMetadata(SchemaBase):
 class CompatibilityCatalog(SchemaBase):
     """Version compatibility metadata supplied with Shopstack."""
 
-    schema_version: Literal[1]
+    schema_version: Literal[2]
     platforms: CatalogPlatformMetadata
     applications: ApplicationsCatalog
     components: ComponentsCatalog
@@ -163,7 +162,7 @@ class LockedProject(SchemaBase):
 class LockedCompatibility(SchemaBase):
     """Compatibility metadata identity recorded in a lock."""
 
-    catalog_schema_version: Literal[1]
+    catalog_schema_version: Literal[2]
     catalog_sha256: Sha256Digest
     compose_compatibility: NonEmptyText
 
@@ -189,10 +188,11 @@ class LockedDatabase(LockedComponent):
     engine: DatabaseEngine
 
 
-class LockedWeb(LockedComponent):
-    """Exact resolved web server and version."""
+class LockedWeb(SchemaBase):
+    """Exact host web server and installed version."""
 
     server: WebServer
+    version: VersionString
 
 
 class LockedMail(SchemaBase):
@@ -222,7 +222,7 @@ class LockedComponents(SchemaBase):
 class DeploymentLock(SchemaBase):
     """Generated deployment lock recorded for exact reproducibility."""
 
-    schema_version: Literal[1]
+    schema_version: Literal[2]
     configuration_schema_version: Literal[1]
     shopstack: LockedShopstack
     project: LockedProject

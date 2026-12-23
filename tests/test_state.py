@@ -20,7 +20,7 @@ from shopstack.state import (
     verify_state,
 )
 from shopstack.versioning import DeploymentLock, resolve_lock
-from tests.support import fixture_catalog, write_config
+from tests.support import TEST_NGINX_VERSION, fixture_catalog, write_config
 
 
 def _stack_and_lock(
@@ -34,6 +34,7 @@ def _stack_and_lock(
         platform="linux/amd64",
         shopstack_version="0.1.0",
         shopstack_revision="test-revision",
+        installed_web_server_version=TEST_NGINX_VERSION,
     )
     return render_stack(loaded.config, lock), lock
 
@@ -68,8 +69,12 @@ def test_record_state_captures_revision_lock_and_services(tmp_path: Path) -> Non
     assert state.shopstack_version == "0.1.0"
     assert state.lock_sha256 == lock_sha256(lock)
     assert state.lock_sha256.startswith("sha256:")
-    assert set(state.services) == {"app", "cache", "db", "web"}
+    assert set(state.services) == {"app", "cache", "db"}
     assert state.services["db"].stateful is True
+    assert state.ingress is not None
+    assert state.ingress.server == "nginx"
+    assert state.ingress.version == TEST_NGINX_VERSION
+    assert state.ingress.upstream_port == stack.ingress.upstream_port  # type: ignore[union-attr]
     assert "org-shop_shopstack-shop-db-data" in state.volumes
     assert "org-shop_shopstack-shop-cache-data" in state.volumes
 
@@ -147,10 +152,10 @@ def test_compare_state_detects_image_and_config_change(tmp_path: Path) -> None:
         name: ObservedService(name=name, image=service.image, config_digest=service.config_digest())
         for name, service in stack.services.items()
     }
-    services["web"] = ObservedService(
-        name="web",
-        image="nginx:99@sha256:" + "b" * 64,
-        config_digest=state.services["web"].config_digest,
+    services["app"] = ObservedService(
+        name="app",
+        image="shopstack-app-org-shop:9.9.9",
+        config_digest=state.services["app"].config_digest,
     )
     services["db"] = ObservedService(
         name="db",
@@ -161,7 +166,7 @@ def test_compare_state_detects_image_and_config_change(tmp_path: Path) -> None:
     drift = compare_state(state, ObservedStack(services=services))
     kinds = {entry.service: entry.kind for entry in drift}
 
-    assert kinds["web"] == DriftKind.IMAGE_CHANGED
+    assert kinds["app"] == DriftKind.IMAGE_CHANGED
     assert kinds["db"] == DriftKind.CONFIG_CHANGED
 
 

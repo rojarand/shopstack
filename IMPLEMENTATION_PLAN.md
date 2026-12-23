@@ -220,3 +220,11 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Evidence:** `pytest` (166 passed); `ruff check .`; `ruff format --check .`; `mypy` (84 files). Failure recovery is provided by atomic writes (lock, state, TLS certificate), idempotent apply and validation-before-deploy established in earlier milestones.
 - **Known limitation:** Live multi-project deployment against a real Docker host was not re-run in this session (Docker sudo access expired); the lifecycle is exercised with the same fakes used throughout the milestone tests.
 - **Follow-up:** None - this completes the initial roadmap.
+
+
+## Host nginx ingress transition
+
+- **Status:** Implemented on branch `feature/host-nginx-ingress`.
+- **Delivered:** Removed the per-project Compose `web` nginx service; application artifact now uses the resolved Apache/PHP runtime image and publishes a deterministic loopback port; added `src/shopstack/ingress/` for per-project loopback port allocation, deterministic host nginx server-block rendering, TLS path staging and installed nginx version parsing/validation; host bootstrap installs and starts nginx when missing, forwards `SHOPSTACK_NGINX_VERSION`, and synchronizes managed configuration after commands with `nginx -t` validation, reload and rollback; deployment state records ingress identity; compatibility catalog and deployment lock schema versions advanced to 2, with nginx removed from the container image catalog and its installed version recorded in locks; specification, architecture, infrastructure, operations, versioning, release and decision documentation updated with ADR-024.
+- **Evidence:** `pytest` (174 passed); `ruff check .`; `ruff format --check .`; `mypy` (success, 92 files); `sh -n` passes for `bin/shopstack`, `scripts/install-nginx.sh` and `scripts/sync-nginx.sh`.
+- **Known limitation:** Live host installation and nginx reload were not executed in the authoring environment because Docker and root package installation were unavailable; unit tests cover ingress rendering, TLS staging, version validation and state recording.

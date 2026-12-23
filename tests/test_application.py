@@ -125,6 +125,8 @@ def test_render_artifact_dockerfile_is_deterministic() -> None:
     assert first == second
     assert first.startswith(f"FROM {base}\n")
     assert "COPY . /var/www/html/" in first
+    assert "a2enmod rewrite" in first
+    assert "EXPOSE 80" in first
 
 
 def test_artifact_image_name_is_deterministic() -> None:

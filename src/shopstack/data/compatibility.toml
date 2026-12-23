@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 
 [platforms]
 supported = ["linux/amd64", "linux/arm64"]
@@ -29,15 +29,15 @@ archive_sha256 = "sha256:d512d05ffa30dcde9819b6a867694fa24b447ae32acaded6cce9d19
 [[components.php.releases]]
 version = "8.1.33"
 repository = "php"
-tag = "8.1.33-fpm-bookworm"
-digest = "sha256:1c2dd1d577622fe8c10b23e4a3dc70a4691ed1bdc65846b7589fdb8a47a499d2"
+tag = "8.1.33-apache-bookworm"
+digest = "sha256:329d1c5d9aa6454216031837751ce601dac378aa8671be83865bef3e266959d2"
 platforms = ["linux/amd64", "linux/arm64"]
 
 [[components.php.releases]]
 version = "8.2.37"
 repository = "php"
-tag = "8.2.37-fpm-bookworm"
-digest = "sha256:413e89b2eb1acdc34b5fa58b75af4095e1b6a9d3f27e583509b3791b6ab55cf7"
+tag = "8.2.37-apache-bookworm"
+digest = "sha256:c3401f3f367acc322fd646567070c9b6c61a3b8b80d47854968ba1cd03c6c4d7"
 platforms = ["linux/amd64", "linux/arm64"]
 
 [components.mariadb]
@@ -79,15 +79,6 @@ version = "16.16"
 repository = "postgres"
 tag = "16.16-bookworm"
 digest = "sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27caa"
-platforms = ["linux/amd64", "linux/arm64"]
-
-[components.nginx]
-
-[[components.nginx.releases]]
-version = "1.28.0"
-repository = "nginx"
-tag = "1.28.0-bookworm"
-digest = "sha256:552e7481ca93ffccd046aa658dbbed22caefbc09c66fa7cd247cbb90b8a5c609"
 platforms = ["linux/amd64", "linux/arm64"]
 
 [components.redis]

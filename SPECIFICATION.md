@@ -25,7 +25,7 @@
 - Shopstack MUST be implemented in Python.
 - The Python runtime and Python dependencies MUST be controlled by a versioned Docker execution image.
 - A host Python installation MUST NOT be required.
-- Shopstack MUST provide a host-side bootstrap that installs Docker Engine and the Docker Compose v2 plugin when they are missing, without requiring a host Python installation.
+- Shopstack MUST provide a host-side bootstrap that installs Docker Engine, the Docker Compose v2 plugin and the host nginx reverse proxy when they are missing, without requiring a host Python installation.
 - The Python runtime version and dependency lock MUST be reproducible.
 - The initial infrastructure backend MUST be Docker Compose.
 
@@ -33,12 +33,22 @@
 
 - New deployments MAY resolve the latest compatible stable versions according to declared policy.
 - Every deployment MUST record exact resolved versions and image digests where available.
-- A deployment lock MUST include Shopstack revision, application version, PHP, database, web server, Compose compatibility, image references/digests, OS/architecture and customisation revision.
+- A deployment lock MUST include Shopstack revision, application version, PHP, database, installed host web server version, Compose compatibility, container image references/digests, OS/architecture and customisation revision.
 - Restore MUST use the versions recorded in the backup/deployment manifest.
 - Restore MUST NOT silently upgrade components.
 - Upstream application archives MUST be checksum-verified; signature verification SHOULD be used where available.
 
-## 5. Deployment workflow
+## 5. Host ingress
+
+- Nginx MUST run as a host-installed shared reverse proxy and MUST NOT be rendered as a project Docker Compose service.
+- One host nginx instance MUST route project domains to each project's application container over a deterministic loopback port.
+- The application container MUST serve HTTP internally on that port; host nginx terminates public connections and proxies requests to it.
+- Shopstack MUST manage only its own nginx configuration files, validate the complete configuration with `nginx -t`, reload nginx only after successful validation, and restore the previous managed configuration on failure.
+- The host bootstrap MUST install and start nginx when it is missing, using supported host package managers idempotently.
+- A deployment lock MUST record the installed host nginx version. Resolution, apply, restore and validation MUST fail when the recorded version differs from the installed host version rather than silently upgrading or downgrading.
+- Multiple projects MUST coexist on one host through distinct server names and distinct loopback upstream ports.
+
+## 6. Deployment workflow
 
 The framework MUST provide distinct operations for:
 1. configuration validation;
@@ -54,7 +64,7 @@ The framework MUST provide distinct operations for:
 - Destructive operations MUST require explicit safeguards and confirmation.
 - Unknown or ambiguous state MUST be reported rather than silently treated as safe.
 
-## 6. Application customisations
+## 7. Application customisations
 
 - The upstream application MUST remain an external pinned dependency.
 - Per-project customisation repositories MUST contain deltas, not a full copy/fork of upstream application source.
@@ -67,17 +77,17 @@ The framework MUST provide distinct operations for:
 - Patch conflicts MUST block production builds until explicitly resolved.
 - Production application code SHOULD be immutable and drift-detected.
 
-## 7. TLS
+## 8. TLS
 
 - Shopstack MUST support automated Let's Encrypt certificate issuance.
 - Shopstack MUST renew certificates automatically before expiration.
-- Renewed certificates MUST be deployed safely to the configured proxy/web server.
+- Renewed certificates MUST be deployed safely to the host nginx reverse proxy.
 - Reload MUST occur only after successful renewal and validation.
 - Renewal failures and approaching expiry MUST be observable.
 - Multiple domains and subdomains MUST be supported.
 - HTTP-01 MUST be supported; DNS-01 SHOULD be supported where a configured DNS provider integration exists.
 
-## 8. Backups
+## 9. Backups
 
 Initial backup destinations MUST include:
 - Google Drive;
@@ -92,7 +102,7 @@ Initial backup destinations MUST include:
 - Backup failure MUST be reported.
 - A single common backup engine SHOULD support both initial destinations. Restic is the proposed initial candidate, pending validation.
 
-## 9. Restoration
+## 10. Restoration
 
 - Restore MUST verify the selected backup and manifest before modifying infrastructure.
 - Restore MUST generate and display a plan.
@@ -102,7 +112,7 @@ Initial backup destinations MUST include:
 - Restore MUST record provenance.
 - Restore MUST stop if required versions are unavailable or the target platform is incompatible.
 
-## 10. Secrets and security
+## 11. Secrets and security
 
 - Secret names, schemas and examples MUST be version-controlled; secret values MUST NOT.
 - Initial secret sources MUST include project-specific files and environment variables.
@@ -112,7 +122,7 @@ Initial backup destinations MUST include:
 - Credentials used for Google Drive, remote Linux backup, DNS APIs and databases MUST be treated as secrets.
 - Remote backup transport MUST be authenticated and encrypted.
 
-## 11. Operational quality
+## 12. Operational quality
 
 - Commands MUST provide actionable diagnostics.
 - Logs MUST be structured where practical and MUST redact secret values.
@@ -120,7 +130,7 @@ Initial backup destinations MUST include:
 - The framework MUST detect and report configuration drift where observable.
 - Automated tests MUST cover validation, resolution, planning, idempotency, security-sensitive behaviour, backup/restore and customisation workflows.
 
-## 12. Initial exclusions
+## 13. Initial exclusions
 
 Unless separately approved, the first implementation does not require:
 - Kubernetes or other orchestration backends;

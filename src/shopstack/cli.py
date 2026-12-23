@@ -62,6 +62,12 @@ from shopstack.infrastructure import (
     render_stack,
     require_approval,
 )
+from shopstack.ingress import (
+    IngressError,
+    detect_installed_nginx_version,
+    validate_installed_nginx_version,
+    write_ingress_files,
+)
 from shopstack.state import (
     DeploymentState,
     DriftEntry,
@@ -103,6 +109,7 @@ _CLI_ERRORS = (
     CustomisationError,
     TlsError,
     BackupError,
+    IngressError,
 )
 
 
@@ -585,6 +592,13 @@ def _print_status(state: DeploymentState, drift: list[DriftEntry]) -> None:
         service = state.services[name]
         stateful = " (stateful)" if service.stateful else ""
         print(f"  {name}{stateful}")
+    if state.ingress is not None:
+        ingress = state.ingress
+        print(
+            f"ingress: {ingress.server} {ingress.version} -> "
+            f"{ingress.upstream_host}:{ingress.upstream_port}"
+        )
+        print(f"  config: {ingress.config_path}")
     if drift:
         print("drift:")
         for entry in drift:
@@ -632,6 +646,7 @@ def _run_resolve(args: argparse.Namespace) -> int:
     try:
         configuration = _load_single_config(args.root, args.project_id)
         catalog = load_compatibility_catalog()
+        installed_nginx_version = detect_installed_nginx_version()
 
         if args.restore_lock is not None:
             if args.existing_lock is not None:
@@ -641,6 +656,7 @@ def _run_resolve(args: argparse.Namespace) -> int:
                 catalog,
                 target_platform=args.platform,
                 config=configuration,
+                installed_web_server_version=installed_nginx_version,
             )
         else:
             existing_lock = (
@@ -652,6 +668,7 @@ def _run_resolve(args: argparse.Namespace) -> int:
                 platform=args.platform,
                 shopstack_version=__version__,
                 shopstack_revision=_detect_shopstack_revision(),
+                installed_web_server_version=installed_nginx_version,
                 existing_lock=existing_lock,
             )
     except ConfigurationError as exc:
@@ -727,6 +744,7 @@ def _run_plan(args: argparse.Namespace) -> int:
             project_id=configuration.project_id,
             platform=args.platform,
         )
+        validate_installed_nginx_version(lock, detect_installed_nginx_version())
         stack = render_stack(configuration, lock)
         compose_file = _write_compose_file(stack, args.compose_file)
         provider = DockerComposeProvider(compose_file, project_name=stack.compose_project_name)
@@ -754,7 +772,19 @@ def _run_apply(args: argparse.Namespace) -> int:
             project_id=configuration.project_id,
             platform=args.platform,
         )
+        validate_installed_nginx_version(lock, detect_installed_nginx_version())
         stack = render_stack(configuration, lock)
+        if stack.ingress is None:
+            raise IngressError("desired ingress configuration is missing")
+        if configuration.settings.tls.enabled:
+            tls_dir = (
+                _state_dir(args) / configuration.organisation_id / configuration.project_id / "tls"
+            )
+            if not (tls_dir / "cert.pem").is_file() or not (tls_dir / "private_key.pem").is_file():
+                raise IngressError(
+                    "TLS is enabled but no issued certificate is available; "
+                    "run `shopstack tls issue` before applying"
+                )
         yaml_text = compose_yaml(compose_document(stack))
         compose_file = _write_compose_file(stack, args.compose_file)
         env_file = loaded.secret_file.path if loaded.secret_file is not None else None
@@ -776,6 +806,7 @@ def _run_apply(args: argparse.Namespace) -> int:
             if args.compose_file is None:
                 compose_file.unlink(missing_ok=True)
 
+        write_ingress_files(_state_dir(args), configuration, stack.ingress)
         state = record_deployment_state(
             stack,
             lock,

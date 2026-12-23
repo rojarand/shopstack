@@ -4,7 +4,7 @@ Shopstack is a declarative, reproducible infrastructure and application deployme
 
 ## Getting started
 
-Shopstack bootstraps its own execution environment. The host-side launcher installs Docker Engine and the Docker Compose v2 plugin when they are missing, ensures the Docker daemon is usable, builds the pinned runtime image, and runs the CLI inside it.
+Shopstack bootstraps its own execution environment. The host-side launcher installs Docker Engine, the Docker Compose v2 plugin and the host nginx reverse proxy when they are missing, ensures the Docker daemon is usable, builds the pinned runtime image, and runs the CLI inside it.
 
 Provide any required secrets as environment variables (or in a project `secrets.env` file) and run the installer once:
 
@@ -48,7 +48,8 @@ No host Python installation is required. Installing Docker or starting the daemo
 6. Destructive actions require explicit safeguards and confirmation.
 7. Application integrations and infrastructure providers are modular.
 8. The Shopstack runtime itself is executed in a Docker-controlled Python environment; the host does not need Python installed.
-9. Shopstack bootstraps its own execution prerequisites: Docker Engine and Docker Compose are installed by Shopstack when missing.
+9. Shopstack bootstraps its own execution prerequisites: Docker Engine, Docker Compose and host nginx are installed by Shopstack when missing.
+10. Host nginx is a shared reverse proxy outside project Docker Compose stacks. It owns public HTTP/HTTPS ports and routes each project's domains to a deterministic loopback port.
 
 ## Status
 

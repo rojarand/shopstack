@@ -25,7 +25,7 @@ Resolution selects a compatible stable release and copies the verified archive c
 The artifact image name is deterministic: `shopstack-app-<organisation>-<project>:<application-version>`. The rendered infrastructure uses this image for the application service, so the deployed application runtime is the built artifact rather than the raw PHP runtime.
 
 ```sh
-docker compose run --rm dev shopstack build examples/config \
+./bin/shopstack build examples/config \
   --project example-shop --lock locks/example-shop.lock.json
 ```
 
@@ -47,6 +47,6 @@ Provenance is stored as `provenance.json` alongside deployment state, so the exa
 `shopstack verify --health-url <url>` probes an application HTTP endpoint and includes the result in the verification report. A 2xx or 3xx response is treated as healthy; connection failures or error statuses fail verification. The probe never prints response bodies or secret values.
 
 ```sh
-docker compose run --rm dev shopstack verify examples/config \
+./bin/shopstack verify examples/config \
   --project example-shop --health-url http://localhost/
 ```

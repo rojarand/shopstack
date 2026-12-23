@@ -11,11 +11,30 @@ Infrastructure is represented as provider-agnostic services. The initial Docker 
 | Service | Kind        | Image (from lock)          | State |
 |---------|-------------|----------------------------|-------|
 | `db`    | database    | locked database image      | stateful named volume |
-| `app`   | application | locked PHP runtime image   | stateless |
-| `web`   | web         | locked web server image    | stateless, publishes `80:80` |
+| `app`   | application | immutable application image | stateless, publishes `127.0.0.1:<port>:80` |
 | `cache` | cache       | locked Redis image         | stateful named volume, only when Redis is enabled |
 
-Stateful services (database, cache) mount named volumes so data survives container replacement. The `app` service uses the locked PHP runtime image as a placeholder until M5 produces the immutable application artifact.
+Stateful services (database, cache) mount named volumes so data survives container replacement. The application container serves HTTP internally on port 80 and is bound to a deterministic loopback port per project. The `app` service uses the immutable application artifact built from the locked Apache/PHP runtime image.
+
+## Host ingress
+
+Nginx is not part of project Compose stacks. One host-installed nginx instance is the shared ingress for every project on the host:
+
+- it owns public ports `80` and `443`;
+- it routes each project's configured domains to `http://127.0.0.1:<port>` using a deterministic per-project loopback port;
+- it terminates TLS when the project enables TLS, using certificates staged under `/etc/nginx/shopstack-tls`;
+- it serves `/.well-known/acme-challenge/` from `/var/www/shopstack-acme`.
+
+Shopstack renders one managed server block per project into the host-visible state directory:
+
+```text
+<state-dir>/host-nginx/
+  conf.d/<organisation>-<project>.conf
+  tls/<organisation>-<project>.crt
+  tls/<organisation>-<project>.key
+```
+
+After a successful CLI command, the host launcher synchronizes that directory into `/etc/nginx/conf.d/shopstack-*.conf` and `/etc/nginx/shopstack-tls/`, validates the complete nginx configuration with `nginx -t`, and reloads nginx only when validation succeeds. On failure it restores the previous managed files and exits non-zero. The recorded deployment state includes the ingress server, installed version, domains, loopback port, config path and config digest.
 
 ## Deterministic rendering
 
@@ -55,14 +74,14 @@ Unchanged configuration produces an all-`noop` plan, so repeated plan/apply runs
 Resolve a lock first, then plan and apply:
 
 ```sh
-docker compose run --rm dev shopstack resolve examples/config \
+./bin/shopstack resolve examples/config \
   --project example-shop --platform linux/amd64 \
   --output locks/example-shop.lock.json
 
-docker compose run --rm dev shopstack plan examples/config \
+./bin/shopstack plan examples/config \
   --project example-shop --lock locks/example-shop.lock.json
 
-docker compose run --rm dev shopstack apply examples/config \
+./bin/shopstack apply examples/config \
   --project example-shop --lock locks/example-shop.lock.json
 ```
 
@@ -84,14 +103,14 @@ After a successful apply, Shopstack records the applied deployment state in a st
   compose.yaml   # the Compose file that was applied
 ```
 
-`state.json` records the project identity, platform, Shopstack version, configuration Git revision, lock SHA-256, applied timestamp, per-service image and configuration digest, and the resolved resource identifiers (Docker volumes and networks). The recorded Compose file lets later commands observe exactly the resources Shopstack manages. State is written atomically and never overwrites desired configuration.
+`state.json` records the project identity, platform, Shopstack version, configuration Git revision, lock SHA-256, applied timestamp, per-service image and configuration digest, host ingress configuration identity, and the resolved resource identifiers (Docker volumes and networks). The recorded Compose file lets later commands observe exactly the resources Shopstack manages. State is written atomically and never overwrites desired configuration.
 
 ## Status and drift
 
 `shopstack status` reads the recorded state and compares it against live state:
 
 ```sh
-docker compose run --rm dev shopstack status examples/config --project example-shop
+./bin/shopstack status examples/config --project example-shop
 ```
 
 Discrepancies are reported as drift: `missing`, `unmanaged`, `image-changed`, `config-changed`, `not-running` or `unknown`. Drift is reported without changing anything; a clean deployment reports `status: clean` (exit 0) and any drift reports `status: drifted` (exit 1).
@@ -101,7 +120,7 @@ Discrepancies are reported as drift: `missing`, `unmanaged`, `image-changed`, `c
 `shopstack verify` checks container running state, configuration match, named volumes and networks:
 
 ```sh
-docker compose run --rm dev shopstack verify examples/config --project example-shop
+./bin/shopstack verify examples/config --project example-shop
 ```
 
 It reports each service, volume and network, ending in `verification: healthy` (exit 0) or `verification: failed` (exit 1). Verification is read-only and never mutates the deployment.

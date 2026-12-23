@@ -222,6 +222,7 @@ def resolve_lock(
     platform: str,
     shopstack_version: str,
     shopstack_revision: str,
+    installed_web_server_version: str,
     existing_lock: DeploymentLock | None = None,
 ) -> DeploymentLock:
     """Resolve an exact deployment lock from configuration and compatibility metadata."""
@@ -245,16 +246,6 @@ def resolve_lock(
         existing_version=None,
         platform=platform,
         required_minor=settings.runtime.php,
-    )[0]
-
-    web_catalog = getattr(components, settings.web.server)
-    web_release = _select_component_candidates(
-        web_catalog.releases,
-        label=f"web server '{settings.web.server}'",
-        policy="latest-stable",
-        pinned_version=None,
-        existing_version=None,
-        platform=platform,
     )[0]
 
     application_release = _select_application(config, catalog, existing_lock)
@@ -300,7 +291,7 @@ def resolve_lock(
         mail_lock = LockedMail(provider=mail.provider, host=mail.host)
 
     return DeploymentLock(
-        schema_version=1,
+        schema_version=2,
         configuration_schema_version=config.schema_version,
         shopstack=LockedShopstack(
             version=shopstack_version,
@@ -330,8 +321,7 @@ def resolve_lock(
             ),
             web=LockedWeb(
                 server=settings.web.server,
-                version=web_release.version,
-                image=_locked_image(web_release),
+                version=installed_web_server_version,
             ),
             services=LockedServices(redis=redis_lock, mail=mail_lock),
         ),
