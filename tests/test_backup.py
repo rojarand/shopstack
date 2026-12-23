@@ -349,3 +349,93 @@ required_secrets = ["BACKUP_KEY"]
     assert (
         tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "backup-manifest.json"
     ).is_file()
+
+
+def test_cli_scheduled_backup_runs_due_project_once(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from shopstack.cli import main
+    from shopstack.config import load_configuration
+    from shopstack.versioning import resolve_lock, write_lock
+    from tests.support import TEST_NGINX_VERSION, fixture_catalog, write_config
+
+    write_config(tmp_path)
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "BACKUP_KEY"
+purpose = "Backup encryption"
+
+[settings.backup]
+enabled = true
+schedule = "0 2 * * *"
+timezone = "UTC"
+
+[[settings.backup.destinations]]
+name = "remote"
+type = "sftp"
+user = "backup"
+host = "backup.example.com"
+path = "/srv/backups/shop"
+required_secrets = ["BACKUP_KEY"]
+""",
+        encoding="utf-8",
+    )
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    lock = resolve_lock(
+        config,
+        fixture_catalog(),
+        platform="linux/amd64",
+        shopstack_version="0.1.0",
+        shopstack_revision="rev",
+        installed_web_server_version=TEST_NGINX_VERSION,
+    )
+    write_lock(lock, tmp_path / "locks" / "shop.lock.json")
+    restic = tmp_path / "fake-restic"
+    restic.write_text(
+        "#!/bin/sh\n"
+        "printf '%s\\n' "
+        '\'{"message_type":"summary","snapshot_id":"snap-scheduled"}\'\n',
+        encoding="utf-8",
+    )
+    restic.chmod(0o755)
+
+    args = [
+        "backup",
+        "run-scheduled",
+        str(tmp_path),
+        "--restic-bin",
+        str(restic),
+        "--now",
+        "2026-01-01T02:00:00Z",
+    ]
+    assert main(args) == 0
+    captured = capsys.readouterr()
+    assert "scheduled backup: org/shop -> remote: snap-scheduled" in captured.out
+    assert (
+        tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "backup-manifest.json"
+    ).is_file()
+    schedule_state = tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "schedule.json"
+    assert "2026-01-01T02:00+00:00" in schedule_state.read_text(encoding="utf-8")
+
+    assert main(args) == 0
+    assert capsys.readouterr().out == ""
+
+    assert (
+        main(
+            [
+                "backup",
+                "run-scheduled",
+                str(tmp_path),
+                "--restic-bin",
+                str(restic),
+                "--now",
+                "2026-01-01T09:00:00Z",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == ""

@@ -131,6 +131,7 @@ class BackupSettings(SchemaBase):
 
     enabled: bool = False
     schedule: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    timezone: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     retention_days: Annotated[int, Field(ge=1, le=3650)] = 30
     destinations: list[BackupDestinationSettings] = Field(default_factory=list)
 

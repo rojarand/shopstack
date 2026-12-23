@@ -22,7 +22,7 @@ A host Python installation is **not** required and must not become a runtime or 
 - `tests/` - pytest test suite.
 - `Dockerfile` - pinned Python/uv runtime and development images.
 - `compose.yaml` - Docker Compose services used for development and CI.
-- `scripts/` - host-side installers for Docker, nginx and the TLS renewal timer, the managed nginx synchronization script and the live E2E acceptance script.
+- `scripts/` - host-side installers for Docker, nginx, the TLS renewal timer and the backup timer, the managed nginx synchronization script and the live E2E acceptance script.
 - `docker/` - helper scripts used inside the execution image.
 - `pyproject.toml` and `uv.lock` - package metadata, tool configuration and locked dependencies.
 - `*.md` - documentation mapped and governed by [DOCUMENTATION.md](DOCUMENTATION.md).

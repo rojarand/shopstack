@@ -58,7 +58,9 @@ run_docker() {
 
 cd "$REPO_ROOT"
 
-run_docker compose build shopstack
+if [ "${SHOPSTACK_SKIP_BUILD:-0}" != "1" ]; then
+    run_docker compose build shopstack
+fi
 
 if [ "${1:-}" = "install" ]; then
     echo "Shopstack is installed and ready."

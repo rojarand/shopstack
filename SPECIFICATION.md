@@ -109,6 +109,7 @@ Initial backup destinations MUST include:
 - Backups containing secrets or sensitive data MUST be encrypted.
 - Backup verification MUST be supported.
 - Live deployment backups MUST include a consistent database dump and persistent application data when a deployment is recorded.
+- Scheduled backups MUST run non-interactively from configuration, use each project's declared schedule, timezone and destinations, and avoid duplicate execution for the same schedule slot.
 - Backup failure MUST be reported.
 - A single common backup engine SHOULD support both initial destinations. Restic is the proposed initial candidate, pending validation.
 

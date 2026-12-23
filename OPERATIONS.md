@@ -43,6 +43,7 @@ Do not install or rely on a host Python runtime.
 8. Review and apply the deployment plan, then verify the deployment using the command reference in [Infrastructure CLI usage](INFRASTRUCTURE.md#cli-usage).
 9. Confirm DNS points the project domains at the host and that host ports 80 and 443 are reachable. The launcher synchronizes ingress configuration as described in [Host ingress](INFRASTRUCTURE.md#host-ingress); `shopstack status` prints the project ingress port.
 10. Install the certificate renewal schedule as documented in [Renewal schedule and host reload](TLS.md#renewal-schedule-and-host-reload).
+11. Install the backup schedule as documented in [Scheduled backups](BACKUP.md#scheduled-backups).
 
 A disposable live acceptance harness is available at `scripts/e2e-acceptance.sh`.
 

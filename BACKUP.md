@@ -41,7 +41,25 @@ The collected database dump and application archives are staged under the projec
 ./bin/shopstack backup verify --repository sftp:user@host:/backup
 ```
 
-Set `RESTIC_PASSWORD` in the environment before running (it flows into the runtime image). The Restic repository is encrypted with this password.
+For project backups, the Restic password is read from the declared project secret `RESTIC_PASSWORD`, falling back to `BACKUP_ENCRYPTION_KEY` when present in the project secret file, and otherwise from the `RESTIC_PASSWORD` environment variable. The repository is encrypted with this password.
+
+## Scheduled backups
+
+`shopstack backup run-scheduled` is the non-interactive scheduled entry point. It loads all projects under the configuration root, evaluates each enabled project's cron `schedule` in its configured `timezone` (or host local time when omitted), and creates backups to every configured destination for projects whose schedule is due. Each project's lock is expected at `locks/<project-id>.lock.json`.
+
+```sh
+./bin/shopstack backup run-scheduled /path/to/deployment-repo
+```
+
+The command tracks the last successful cron slot per project in the project state directory so repeated timer runs in the same window do not duplicate snapshots. With one configured destination the manifest is `backup-manifest.json`; with multiple destinations each destination has `backup-manifest-<destination>.json`.
+
+Install a host schedule that runs the check every five minutes:
+
+```sh
+sudo scripts/install-backup-timer.sh /path/to/deployment-repo
+```
+
+The script installs a systemd timer when systemd is available and otherwise writes `/etc/cron.d/shopstack-backup`. The timer runs as the deployment repository owner after the host has been bootstrapped, and invokes the command above with `SHOPSTACK_SKIP_BUILD=1` so scheduled runs reuse the pinned runtime image. `--force` runs all backup-enabled projects immediately regardless of their schedule; `--now` overrides the current time for testing.
 
 ## Manifest
 

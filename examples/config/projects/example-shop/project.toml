@@ -56,6 +56,7 @@ email = "ops@example.com"
 [settings.backup]
 enabled = true
 schedule = "0 2 * * *"
+timezone = "UTC"
 retention_days = 30
 
 [[settings.backup.destinations]]

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ValidationError
 
@@ -22,6 +23,7 @@ from shopstack.config.models import (
 )
 from shopstack.config.secrets import SECRET_FILE_NAME, SecretFile, resolve_secrets
 from shopstack.ports import project_upstream_port
+from shopstack.scheduling import validate_cron_expression
 
 _IDENTIFIER_RE = re.compile(IDENTIFIER_PATTERN)
 
@@ -282,6 +284,28 @@ def _validate_resolved(
                     message="is required when backup is enabled",
                 )
             )
+        else:
+            try:
+                validate_cron_expression(backup.schedule)
+            except ValueError as exc:
+                diagnostics.append(
+                    Diagnostic(
+                        source=source,
+                        field="settings.backup.schedule",
+                        message=f"is not a valid five-field cron expression: {exc}",
+                    )
+                )
+        if backup.timezone is not None:
+            try:
+                ZoneInfo(backup.timezone)
+            except (ZoneInfoNotFoundError, ValueError):
+                diagnostics.append(
+                    Diagnostic(
+                        source=source,
+                        field="settings.backup.timezone",
+                        message=f"unknown timezone '{backup.timezone}'",
+                    )
+                )
         if not backup.destinations:
             diagnostics.append(
                 Diagnostic(
@@ -296,6 +320,14 @@ def _validate_resolved(
                 Diagnostic(
                     source=source,
                     field="settings.backup.schedule",
+                    message="must not be set when backup is disabled",
+                )
+            )
+        if backup.timezone is not None:
+            diagnostics.append(
+                Diagnostic(
+                    source=source,
+                    field="settings.backup.timezone",
                     message="must not be set when backup is disabled",
                 )
             )
