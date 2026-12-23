@@ -6,11 +6,13 @@ Shopstack backs up project data through Restic, a single common engine for all d
 
 ## Destinations
 
-Repository URLs are constructed from the destination type:
+Repository URLs are constructed from the destination type and its configured location fields:
 
 - `local` - a local path (useful for tests and staging).
-- `sftp` - `sftp:user@host:/path` (remote Linux host).
-- `google-drive` - `rclone:remote:path` (Google Drive through rclone).
+- `sftp` - `sftp:user@host:/path` using `user`, `host` and `path`.
+- `google-drive` - `rclone:remote:path` using `remote` and `path`.
+
+Project backup destinations are declared in configuration as documented in [Configuration](CONFIGURATION.md#settings-sections). `shopstack backup create` resolves the repository URL from the selected configured destination. If exactly one destination is configured it is used automatically; with multiple destinations, select one with `--destination NAME`. `--repository URL` remains available as an explicit override for ad hoc backups or before configuration exists.
 
 ## Backup set
 
@@ -29,10 +31,10 @@ The collected database dump and application archives are staged under the projec
 # One-time repository initialisation.
 ./bin/shopstack backup init --repository sftp:user@host:/backup
 
-# Create a backup.
+# Create a backup using a configured destination.
 ./bin/shopstack backup create examples/config \
   --project example-shop --lock locks/example-shop.lock.json \
-  --repository sftp:user@host:/backup
+  --destination google-drive
 
 # List and verify snapshots.
 ./bin/shopstack backup snapshots --repository sftp:user@host:/backup

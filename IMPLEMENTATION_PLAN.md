@@ -242,3 +242,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Added `DOCUMENTATION.md` with canonical document ownership and single-source-of-truth rules; rewrote `README.md` as an entry point and documentation map without duplicated procedures, commands or design principles; moved the new-shop workflow to one canonical runbook in `OPERATIONS.md` and replaced repeated command blocks and explanations across `CONFIGURATION.md`, `CONTRIBUTING.md`, `INFRASTRUCTURE.md`, `APPLICATION.md`, `TLS.md`, `ARCHITECTURE.md` and `AGENTS.md` with references to canonical sections.
 - **Evidence:** Project-wide searches confirm the new-shop scaffold example appears once, bootstrap commands appear once, and subsystem CLI command blocks live only in their owning documents; `pytest` (189 passed); `ruff check .`; `ruff format --check .`; `mypy` (97 files).
+
+## Backup destination locations
+
+- **Status:** Implemented on branch `feature/backup-destination-config`.
+- **Delivered:** Backup destination configuration now stores location fields required to derive repository URLs: `remote` and `path` for `google-drive`, and `user`, `host` and `path` for `sftp`; validation requires the correct fields per destination type and rejects fields belonging to the other type. `shopstack backup create` resolves the repository URL from a configured destination (`--destination`, automatic single destination, or explicit `--repository` override), and examples and documentation were updated.
+- **Evidence:** `pytest` (193 passed); `ruff check .`; `ruff format --check .`; `mypy` (97 files); project-wide documentation checks confirm configuration fields live in `CONFIGURATION.md` and backup command behaviour lives in `BACKUP.md`.

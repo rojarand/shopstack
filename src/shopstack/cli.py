@@ -27,6 +27,7 @@ from shopstack.backup import (
     ResticEngine,
     RestorePlan,
     RestoreService,
+    destination_repository_url,
     load_manifest,
     serialize_manifest,
 )
@@ -521,7 +522,14 @@ def build_parser() -> argparse.ArgumentParser:
     create_parser.add_argument(
         "--lock", required=True, type=Path, help="Deployment lock produced by resolve."
     )
-    create_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    create_parser.add_argument(
+        "--destination",
+        help="Configured backup destination name to use.",
+    )
+    create_parser.add_argument(
+        "--repository",
+        help="Override the configured destination with an explicit Restic repository URL.",
+    )
     create_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
     create_parser.add_argument("--state-dir", type=Path, help="State directory.")
     create_parser.add_argument("--paths", nargs="*", type=Path, help="Additional paths to back up.")
@@ -1338,18 +1346,55 @@ def _backup_engine(args: argparse.Namespace) -> ResticEngine:
     return ResticEngine(args.repository, restic_bin=args.restic_bin)
 
 
+def _backup_engine_for(args: argparse.Namespace, repository: str) -> ResticEngine:
+    return ResticEngine(repository, restic_bin=args.restic_bin)
+
+
+def _resolve_backup_repository(
+    configuration: ResolvedConfiguration,
+    args: argparse.Namespace,
+) -> tuple[str, str | None]:
+    if args.repository is not None and args.destination is not None:
+        raise BackupError("--repository and --destination cannot be used together")
+    if args.repository is not None:
+        return str(args.repository), None
+
+    destinations = configuration.settings.backup.destinations
+    if not destinations:
+        raise BackupError(
+            "no backup destination is configured; pass --repository or configure "
+            "settings.backup.destinations"
+        )
+    if args.destination is not None:
+        for destination in destinations:
+            if destination.name == args.destination:
+                return destination_repository_url(destination), destination.name
+        available = ", ".join(destination.name for destination in destinations)
+        raise BackupError(
+            f"backup destination '{args.destination}' is not configured; available: {available}"
+        )
+    if len(destinations) == 1:
+        destination = destinations[0]
+        return destination_repository_url(destination), destination.name
+    available = ", ".join(destination.name for destination in destinations)
+    raise BackupError(
+        f"multiple backup destinations are configured; select one with --destination "
+        f"(available: {available})"
+    )
+
+
 def _run_backup(args: argparse.Namespace) -> int:
     try:
-        engine = _backup_engine(args)
-        if args.backup_command == "init":
-            engine.init()
-            print(f"initialized repository: {args.repository}")
-            return 0
-        if args.backup_command == "verify":
-            engine.check()
-            print("backup verified")
-            return 0
-        if args.backup_command == "snapshots":
+        if args.backup_command in ("init", "verify", "snapshots"):
+            engine = _backup_engine(args)
+            if args.backup_command == "init":
+                engine.init()
+                print(f"initialized repository: {args.repository}")
+                return 0
+            if args.backup_command == "verify":
+                engine.check()
+                print("backup verified")
+                return 0
             snapshots = engine.snapshots()
             for snapshot in snapshots:
                 print(f"  {snapshot.id}  {snapshot.time}  {snapshot.hostname}")
@@ -1358,6 +1403,8 @@ def _run_backup(args: argparse.Namespace) -> int:
 
         loaded = _load_single(args.root, args.project_id)
         configuration = loaded.config
+        repository, destination_name = _resolve_backup_repository(configuration, args)
+        engine = _backup_engine_for(args, repository)
         lock = load_lock(args.lock)
         if (lock.project.organisation_id, lock.project.project_id) != (
             configuration.organisation_id,
@@ -1422,7 +1469,7 @@ def _run_backup(args: argparse.Namespace) -> int:
             manifest = BackupService(engine).create(
                 project=project,
                 paths=paths,
-                repository=args.repository,
+                repository=repository,
                 lock_sha256=lock_sha256(lock),
                 config_revision=_detect_config_revision(args.root),
                 components=components,
@@ -1441,6 +1488,8 @@ def _run_backup(args: argparse.Namespace) -> int:
         _print_error(exc)
         return 1
 
+    if destination_name is not None:
+        print(f"destination: {destination_name}")
     print(f"backup created: {manifest.snapshot_id}")
     print(f"datasets: {', '.join(manifest.datasets)}")
     print(f"manifest recorded: {manifest_path}")

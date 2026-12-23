@@ -338,6 +338,34 @@ def _validate_resolved(
                     )
                 )
 
+        destination_prefix = f"settings.backup.destinations[{destination_index}]"
+        required_fields: tuple[str, ...]
+        forbidden_fields: tuple[str, ...]
+        if destination.type == "google-drive":
+            required_fields = ("remote", "path")
+            forbidden_fields = ("user", "host")
+        else:
+            required_fields = ("user", "host", "path")
+            forbidden_fields = ("remote",)
+        for field_name in required_fields:
+            if getattr(destination, field_name) is None:
+                diagnostics.append(
+                    Diagnostic(
+                        source=source,
+                        field=f"{destination_prefix}.{field_name}",
+                        message=f"is required when destination type is '{destination.type}'",
+                    )
+                )
+        for field_name in forbidden_fields:
+            if getattr(destination, field_name) is not None:
+                diagnostics.append(
+                    Diagnostic(
+                        source=source,
+                        field=f"{destination_prefix}.{field_name}",
+                        message=f"must not be set when destination type is '{destination.type}'",
+                    )
+                )
+
     return diagnostics
 
 

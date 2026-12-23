@@ -1,6 +1,6 @@
 """Backup and restore subsystem."""
 
-from shopstack.backup.destinations import repository_url
+from shopstack.backup.destinations import destination_repository_url, repository_url
 from shopstack.backup.engine import BackupEngine, ResticEngine
 from shopstack.backup.errors import BackupError, RestoreError, VerifyError
 from shopstack.backup.live import (
@@ -40,6 +40,7 @@ __all__ = [
     "build_manifest",
     "compose_exec_argv",
     "database_dump_command",
+    "destination_repository_url",
     "load_manifest",
     "repository_url",
     "serialize_manifest",
