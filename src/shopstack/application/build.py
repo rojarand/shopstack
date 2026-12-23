@@ -14,6 +14,7 @@ from shopstack.application.prestashop import (
     artifact_image_name,
     extract_distribution,
     render_artifact_dockerfile,
+    render_entrypoint_script,
 )
 from shopstack.application.retrieve import UrlOpener, retrieve_archive
 
@@ -64,6 +65,9 @@ def build_artifact(
 
     (context_dir / "Dockerfile").write_text(
         render_artifact_dockerfile(base_image), encoding="utf-8"
+    )
+    (context_dir / ".shopstack-entrypoint.sh").write_text(
+        render_entrypoint_script(), encoding="utf-8"
     )
 
     image = artifact_image_name(organisation_id, project_id, version)

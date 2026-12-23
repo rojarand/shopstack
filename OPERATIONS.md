@@ -22,7 +22,45 @@ Operators must not edit Shopstack-managed nginx files directly. Change project d
 
 Do not install or rely on a host Python runtime.
 
-## 2. Operating model
+## 2. New shop runbook
+
+1. From the framework repository, bootstrap the host once: `./bin/shopstack install`.
+2. Create a deployment repository and scaffold a project:
+
+   ```sh
+   mkdir /srv/deployments/example-org && cd /srv/deployments/example-org
+   /path/to/shopstack/bin/shopstack init . \
+     --organisation example-org --organisation-name "Example Organisation" \
+     --project shop-a --name "Shop A" --domain shop-a.example.com \
+     --domain www.shop-a.example.com
+   ```
+
+3. Copy `projects/shop-a/secrets.env.example` to `secrets.env`, set restrictive permissions (`chmod 600`), and fill `DATABASE_PASSWORD` and `ADMIN_PASSWORD`.
+4. Validate, resolve and build:
+
+   ```sh
+   /path/to/shopstack/bin/shopstack validate . --require-secrets
+   /path/to/shopstack/bin/shopstack resolve . --project shop-a \
+     --output locks/shop-a.lock.json
+   /path/to/shopstack/bin/shopstack build . --project shop-a \
+     --lock locks/shop-a.lock.json
+   ```
+
+5. If the project enables TLS, issue the certificate before apply (see [TLS](TLS.md)); HTTP-01 uses the host-shared `/var/www/shopstack-acme` webroot.
+6. Apply with explicit confirmation, then verify:
+
+   ```sh
+   /path/to/shopstack/bin/shopstack apply . --project shop-a \
+     --lock locks/shop-a.lock.json --auto-approve
+   /path/to/shopstack/bin/shopstack verify . --project shop-a
+   ```
+
+7. Confirm DNS points the project domains at the host and that host ports 80 and 443 are reachable. The host launcher synchronizes `/etc/nginx/conf.d/shopstack-*.conf`, validates with `nginx -t`, reloads nginx and prints the project ingress port in `shopstack status`.
+8. Install the TLS renewal schedule once per deployment host: `sudo scripts/install-tls-timer.sh /srv/deployments/example-org`.
+
+A disposable live acceptance harness is available at `scripts/e2e-acceptance.sh`.
+
+## 3. Operating model
 
 Use the Shopstack CLI from its pinned Docker execution image via the `./bin/shopstack` launcher.
 
@@ -38,7 +76,7 @@ Routine changes follow this sequence:
 
 Never edit generated server-side files as a substitute for changing desired configuration in Git.
 
-## 3. Deployment safety
+## 4. Deployment safety
 
 - Review the target project and environment before applying.
 - Review all replacements and deletions.
@@ -48,7 +86,7 @@ Never edit generated server-side files as a substitute for changing desired conf
 - Preserve the previous deployment lock and artifact for rollback.
 - Do not silently upgrade during restore.
 
-## 4. Secrets
+## 5. Secrets
 
 - Keep project secret files outside Git and apply restrictive filesystem permissions.
 - Use environment variables only through controlled secret injection; avoid shell history and process-list exposure.
@@ -57,9 +95,11 @@ Never edit generated server-side files as a substitute for changing desired conf
 - Keep Google Drive, remote SSH/SFTP and DNS API credentials separate and least-privileged.
 - Back up required secret material only through encrypted backup procedures.
 
-## 5. TLS operations
+## 6. TLS operations
 
 Shopstack should issue certificates through Let's Encrypt and renew them automatically.
+
+Certificates are renewed by `shopstack tls renew --all`, scheduled by `scripts/install-tls-timer.sh`. Renewed certificates are staged, validated with nginx and reloaded by the host launcher.
 
 Operators should monitor:
 - certificate expiry;
@@ -70,7 +110,7 @@ Operators should monitor:
 
 A renewal failure must alert operators while retaining the currently valid certificate. Do not overwrite a working certificate with an invalid or incomplete renewal result.
 
-## 6. Backup policy
+## 7. Backup policy
 
 Each project must declare:
 - one or more destinations;
@@ -89,7 +129,7 @@ Use a separate repository per project and preferably separate credentials/permis
 
 Backups must be encrypted. The backup manifest must include the deployment lock and exact component identifiers, but never secret values.
 
-## 7. Backup verification
+## 8. Backup verification
 
 A successful upload alone does not prove recoverability. Verification should include:
 - repository integrity checks;
@@ -100,7 +140,7 @@ A successful upload alone does not prove recoverability. Verification should inc
 
 Record verification date, result, backup identifier and any limitations.
 
-## 8. Restore procedure
+## 9. Restore procedure
 
 1. Select the intended backup and destination.
 2. Verify repository access and backup integrity.
@@ -115,7 +155,7 @@ Record verification date, result, backup identifier and any limitations.
 
 If a required version is unavailable or incompatible, stop and report it. Do not substitute a newer version automatically.
 
-## 9. Incident handling
+## 10. Incident handling
 
 For a failed deployment or restore:
 - preserve logs and plan output after secret redaction;
@@ -125,6 +165,6 @@ For a failed deployment or restore:
 - use the last known-good artifact/lock where appropriate;
 - document root cause and recovery actions.
 
-## 10. Operational records
+## 11. Operational records
 
 Retain deployment and backup manifests, verification results, failure reports and relevant audit events according to a documented retention policy. These records must not contain secret values.

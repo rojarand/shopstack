@@ -182,3 +182,30 @@ def test_nginx_version_parsing_detection_and_validation(tmp_path: Path) -> None:
     validate_installed_nginx_version(lock, "1.26.2")
     with pytest.raises(IngressError, match=r"installed nginx version is '1\.22\.1'"):
         validate_installed_nginx_version(lock, "1.22.1")
+
+
+def test_stage_tls_material_updates_and_removes_staged_files(tmp_path: Path) -> None:
+    from shopstack.ingress import stage_tls_material
+
+    config = _config_and_lock(tmp_path, tls_enabled=True)
+    state_dir = tmp_path / "state"
+    tls_dir = state_dir / "org" / "shop" / "tls"
+    tls_dir.mkdir(parents=True)
+    (tls_dir / "cert.pem").write_text("CERT-1", encoding="utf-8")
+    (tls_dir / "private_key.pem").write_text("KEY-1", encoding="utf-8")
+
+    assert stage_tls_material(state_dir, config) is True
+    staged_cert = state_dir / "host-nginx" / "tls" / "org-shop.crt"
+    staged_key = state_dir / "host-nginx" / "tls" / "org-shop.key"
+    assert staged_cert.read_text(encoding="utf-8") == "CERT-1"
+    assert staged_key.read_text(encoding="utf-8") == "KEY-1"
+
+    (tls_dir / "cert.pem").write_text("CERT-2", encoding="utf-8")
+    assert stage_tls_material(state_dir, config) is True
+    assert staged_cert.read_text(encoding="utf-8") == "CERT-2"
+
+    settings = config.settings.model_copy(update={"tls": TlsSettings(enabled=False)})
+    disabled = config.model_copy(update={"settings": settings})
+    assert stage_tls_material(state_dir, disabled) is False
+    assert not staged_cert.exists()
+    assert not staged_key.exists()

@@ -9,6 +9,7 @@ from shopstack.config.models import (
     ResolvedConfiguration,
     Settings,
 )
+from shopstack.config.scaffold import init_project
 from shopstack.config.secrets import SecretFile, load_secret_file, resolve_secrets
 
 __all__ = [
@@ -21,6 +22,7 @@ __all__ = [
     "ResolvedConfiguration",
     "SecretFile",
     "Settings",
+    "init_project",
     "load_configuration",
     "load_secret_file",
     "resolve_secrets",

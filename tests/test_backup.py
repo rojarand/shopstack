@@ -8,12 +8,16 @@ from pathlib import Path
 import pytest
 
 from shopstack.backup import (
+    BackupError,
     BackupService,
+    LiveDataCollector,
     ResticEngine,
     RestoreError,
     RestoreService,
     SnapshotInfo,
     build_manifest,
+    compose_exec_argv,
+    database_dump_command,
     load_manifest,
     repository_url,
     serialize_manifest,
@@ -149,3 +153,98 @@ def test_restic_engine_raises_on_check_failure() -> None:
 
     with pytest.raises(Exception, match="verification failed"):
         engine.check()
+
+
+def test_compose_exec_argv_includes_env_file() -> None:
+    argv = compose_exec_argv(
+        Path("/tmp/compose.yaml"),
+        "org-shop",
+        "db",
+        ["true"],
+        env_file=Path("/tmp/secrets.env"),
+    )
+
+    assert argv[:6] == [
+        "docker",
+        "compose",
+        "--env-file",
+        "/tmp/secrets.env",
+        "-f",
+        "/tmp/compose.yaml",
+    ]
+    assert argv[-4:] == ["exec", "-T", "db", "true"]
+
+
+def test_database_dump_commands_are_engine_specific() -> None:
+    mariadb = " ".join(database_dump_command("mariadb"))
+    mysql = " ".join(database_dump_command("mysql"))
+    postgres = " ".join(database_dump_command("postgresql"))
+
+    assert "mariadb-dump" in mariadb
+    assert "MARIADB_ROOT_PASSWORD" in mariadb
+    assert "mysqldump" in mysql
+    assert "pg_dump" in postgres
+
+
+def test_live_data_collector_writes_database_and_app_archives(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: Sequence[str], env: dict[str, str]) -> subprocess.CompletedProcess[bytes]:
+        calls.append(list(argv))
+        if "db" in argv:
+            return subprocess.CompletedProcess(list(argv), 0, b"SQL DUMP", b"")
+        return subprocess.CompletedProcess(list(argv), 0, b"TAR DATA", b"")
+
+    collector = LiveDataCollector(
+        tmp_path / "compose.yaml",
+        "org-shop",
+        env_file=tmp_path / "secrets.env",
+        runner=runner,
+    )
+    destination = tmp_path / "staging"
+
+    paths = collector.collect(
+        engine="mariadb",
+        app_volumes=[
+            "shopstack-shop-app-var-data:/var/www/html/var",
+            "shopstack-shop-app-img-data:/var/www/html/img",
+        ],
+        destination_dir=destination,
+    )
+
+    assert [path.name for path in paths] == [
+        "database.sql",
+        "app-var_www_html_var.tar.gz",
+        "app-var_www_html_img.tar.gz",
+    ]
+    assert (destination / "database.sql").read_bytes() == b"SQL DUMP"
+    assert (destination / "database.sql").stat().st_mode & 0o777 == 0o600
+    assert (destination / "app-var_www_html_var.tar.gz").read_bytes() == b"TAR DATA"
+    assert "--env-file" in calls[0]
+    db_exec_index = calls[0].index("exec")
+    assert calls[0][db_exec_index : db_exec_index + 4] == ["exec", "-T", "db", "sh"]
+    app_exec_index = calls[1].index("exec")
+    assert calls[1][app_exec_index : app_exec_index + 10] == [
+        "exec",
+        "-T",
+        "app",
+        "tar",
+        "-czf",
+        "-",
+        "-C",
+        "/var/www/html/var",
+        ".",
+    ]
+
+
+def test_live_data_collector_reports_command_failure(tmp_path: Path) -> None:
+    def runner(argv: Sequence[str], env: dict[str, str]) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(list(argv), 1, b"", b"dump failed")
+
+    collector = LiveDataCollector(tmp_path / "compose.yaml", "org-shop", runner=runner)
+
+    with pytest.raises(BackupError, match="dump failed"):
+        collector.dump_database("mariadb", tmp_path / "staging")
+
+    with pytest.raises(BackupError, match="unsupported database engine"):
+        database_dump_command("sqlite")

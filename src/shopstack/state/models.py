@@ -19,6 +19,7 @@ class RecordedService(BaseModel):
     image: str
     config_digest: str
     stateful: bool = False
+    volumes: list[str] = Field(default_factory=list)
 
 
 class RecordedIngress(BaseModel):

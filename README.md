@@ -20,6 +20,29 @@ After that, run commands with:
 
 No host Python installation is required. Installing Docker or starting the daemon requires root, so the launcher may prompt for `sudo` once; it adds the current user to the `docker` group so later runs need no elevated access. Host environment variables for declared project secrets and known settings (`SHOPSTACK_REVISION`, `RESTIC_PASSWORD`, `RCLONE_CONFIG`, DNS credentials) are forwarded into the runtime container.
 
+## Creating a shop
+
+Create a deployment configuration repository for a new shop and prepare its secrets:
+
+```sh
+mkdir my-shop && cd my-shop
+/absolute/path/to/shopstack/bin/shopstack init . \
+  --organisation example-org --organisation-name "Example Organisation" \
+  --project my-shop --name "My Shop" --domain shop.example.com
+cp projects/my-shop/secrets.env.example projects/my-shop/secrets.env
+chmod 600 projects/my-shop/secrets.env
+# fill DATABASE_PASSWORD and ADMIN_PASSWORD
+/path/to/shopstack/bin/shopstack validate . --require-secrets
+/path/to/shopstack/bin/shopstack resolve . --project my-shop \
+  --output locks/my-shop.lock.json
+/path/to/shopstack/bin/shopstack build . --project my-shop \
+  --lock locks/my-shop.lock.json
+/path/to/shopstack/bin/shopstack apply . --project my-shop \
+  --lock locks/my-shop.lock.json --auto-approve
+```
+
+The host launcher works from any deployment repository working directory, installs host nginx and synchronizes the generated ingress configuration after a successful command. See [Operations](OPERATIONS.md) for the full runbook, TLS and backups.
+
 ## Documentation
 
 - [Architecture](ARCHITECTURE.md) — enduring system structure and runtime behaviour.

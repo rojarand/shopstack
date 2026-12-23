@@ -26,6 +26,16 @@ A deployment/configuration repository uses this layout:
 
 A complete non-secret example is available in [`examples/config`](examples/config). The corresponding secret template is [`examples/config/projects/example-shop/secrets.env.example`](examples/config/projects/example-shop/secrets.env.example).
 
+Create a new project configuration scaffold with `shopstack init`:
+
+```sh
+./bin/shopstack init deployment-repo \
+  --organisation example-org --organisation-name "Example Organisation" \
+  --project example-shop --name "Example Shop" --domain shop.example.com
+```
+
+The generated project declares `DATABASE_PASSWORD` and `ADMIN_PASSWORD` and writes a `secrets.env.example` template. `ADMIN_PASSWORD` enables non-interactive PrestaShop CLI installation when the application container starts.
+
 ## Precedence
 
 Configuration is merged deterministically in this order, with later layers overriding earlier ones:

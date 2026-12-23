@@ -21,7 +21,13 @@ if [ ! -d "$DESIRED" ]; then
     exit 0
 fi
 
-mkdir -p "$CONF_DIR" "$TLS_DIR" /var/www/shopstack-acme
+mkdir -p "$CONF_DIR" "$TLS_DIR" /var/www/shopstack-acme/.well-known/acme-challenge
+chmod 0755 /var/www/shopstack-acme /var/www/shopstack-acme/.well-known \
+    /var/www/shopstack-acme/.well-known/acme-challenge
+REPO_OWNER=$(stat -c '%U' "$REPO_ROOT" 2>/dev/null || true)
+if [ -n "$REPO_OWNER" ] && [ "$REPO_OWNER" != "root" ]; then
+    chown -R "$REPO_OWNER" /var/www/shopstack-acme 2>/dev/null || true
+fi
 
 BACKUP=$(mktemp -d)
 cleanup() {

@@ -33,6 +33,7 @@ def record_deployment_state(
             image=service.image,
             config_digest=service.config_digest(),
             stateful=service.stateful,
+            volumes=list(service.volumes),
         )
         for name, service in sorted(stack.services.items())
     }

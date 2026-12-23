@@ -14,6 +14,7 @@ from shopstack.application.prestashop import (
     artifact_image_name,
     extract_distribution,
     render_artifact_dockerfile,
+    render_entrypoint_script,
 )
 from shopstack.application.retrieve import (
     retrieve_archive,
@@ -34,6 +35,7 @@ __all__ = [
     "check_http_health",
     "extract_distribution",
     "render_artifact_dockerfile",
+    "render_entrypoint_script",
     "retrieve_archive",
     "sha256_file",
     "verify_sha256",

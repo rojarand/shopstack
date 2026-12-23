@@ -28,7 +28,7 @@ The installers are idempotent and support Debian/Ubuntu (apt), Fedora and the RH
 - `tests/` - pytest test suite.
 - `Dockerfile` - pinned Python/uv runtime and development images.
 - `compose.yaml` - Docker Compose services used for development and CI.
-- `scripts/` - host-side installers for Docker and nginx and the managed nginx synchronization script.
+- `scripts/` - host-side installers for Docker, nginx and the TLS renewal timer, the managed nginx synchronization script and the live E2E acceptance script.
 - `docker/` - helper scripts used inside the execution image.
 - `pyproject.toml` and `uv.lock` - package metadata, tool configuration and locked dependencies.
 - `*.md` - architecture, requirements, implementation plan, decisions and operational documentation.

@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from shopstack.cli import main
+from shopstack.config import load_configuration
+
+
+def test_init_creates_organisation_project_and_secret_template(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "config"
+
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--organisation",
+                "org",
+                "--organisation-name",
+                "Example Organisation",
+                "--project",
+                "shop",
+                "--name",
+                "Example Shop",
+                "--domain",
+                "shop.example.com",
+                "--domain",
+                "www.example.com",
+            ]
+        )
+        == 0
+    )
+
+    captured = capsys.readouterr()
+    assert "created:" in captured.out
+    assert (root / "organisation.toml").is_file()
+    project_path = root / "projects" / "shop" / "project.toml"
+    assert project_path.is_file()
+    example_path = root / "projects" / "shop" / "secrets.env.example"
+    assert "DATABASE_PASSWORD=" in example_path.read_text(encoding="utf-8")
+    assert "ADMIN_PASSWORD=" in example_path.read_text(encoding="utf-8")
+
+    loaded = load_configuration(root, project_id="shop")[0]
+    assert loaded.config.organisation_id == "org"
+    assert loaded.config.project_id == "shop"
+    assert loaded.config.domains == ["shop.example.com", "www.example.com"]
+    assert [secret.name for secret in loaded.config.secrets] == [
+        "DATABASE_PASSWORD",
+        "ADMIN_PASSWORD",
+    ]
+    assert loaded.config.settings.web.server == "nginx"
+
+
+def test_init_reuses_existing_organisation_and_adds_project(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "config"
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--organisation",
+                "org",
+                "--organisation-name",
+                "Example Organisation",
+                "--project",
+                "one",
+                "--name",
+                "Shop One",
+                "--domain",
+                "one.example.com",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--project",
+                "two",
+                "--name",
+                "Shop Two",
+                "--domain",
+                "two.example.com",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert load_configuration(root, project_id="two")[0].config.organisation_id == "org"
+
+
+def test_init_rejects_existing_project_and_mismatched_organisation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "config"
+    base = [
+        "init",
+        str(root),
+        "--organisation",
+        "org",
+        "--organisation-name",
+        "Example Organisation",
+        "--project",
+        "shop",
+        "--name",
+        "Example Shop",
+        "--domain",
+        "shop.example.com",
+    ]
+    assert main(base) == 0
+    capsys.readouterr()
+
+    assert main(base) == 1
+    assert "project directory already exists" in capsys.readouterr().err
+
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--project",
+                "other",
+                "--name",
+                "Other Shop",
+                "--domain",
+                "other.example.com",
+                "--organisation",
+                "other-org",
+            ]
+        )
+        == 1
+    )
+    assert "does not match requested" in capsys.readouterr().err
+
+
+def test_init_rejects_invalid_domain_without_leaving_partial_files(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "config"
+
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--organisation",
+                "org",
+                "--organisation-name",
+                "Example Organisation",
+                "--project",
+                "shop",
+                "--name",
+                "Example Shop",
+                "--domain",
+                "not a domain",
+            ]
+        )
+        == 1
+    )
+    assert "error:" in capsys.readouterr().err
+    assert not (root / "projects" / "shop").exists()

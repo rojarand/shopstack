@@ -9,6 +9,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+WORKSPACE_ROOT=$(pwd -P)
 INSTALLER="$REPO_ROOT/scripts/install-docker.sh"
 NGINX_INSTALLER="$REPO_ROOT/scripts/install-nginx.sh"
 NGINX_SYNC="$REPO_ROOT/scripts/sync-nginx.sh"
@@ -24,8 +25,9 @@ if ! command -v docker >/dev/null 2>&1 \
     fi
 fi
 
-if ! command -v nginx >/dev/null 2>&1; then
-    echo "nginx is missing; installing it..." >&2
+if ! command -v nginx >/dev/null 2>&1 \
+    || [ ! -d /var/www/shopstack-acme/.well-known/acme-challenge ]; then
+    echo "nginx is missing or not prepared; installing it..." >&2
     if [ "$(id -u)" -eq 0 ]; then
         "$NGINX_INSTALLER"
     else
@@ -68,7 +70,7 @@ fi
 # runtime settings into the container, without listing or printing values.
 SECRET_NAMES=""
 if command -v find >/dev/null 2>&1; then
-    SECRET_NAMES=$(find "$REPO_ROOT" -name project.toml -type f \
+    SECRET_NAMES=$(find "$WORKSPACE_ROOT" -name project.toml -type f \
         -not -path '*/.git/*' \
         -not -path '*/.venv/*' \
         -not -path '*/.shopstack-state/*' \
@@ -129,7 +131,8 @@ run_cli() {
             --user "$(id -u):$(id -g)" \
             $GROUP_ADD \
             -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$REPO_ROOT:/workspace" \
+            -v "$WORKSPACE_ROOT:/workspace" \
+            -v /var/www/shopstack-acme:/var/www/shopstack-acme \
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
             $ENV_FLAGS \
@@ -141,7 +144,8 @@ run_cli() {
             --user "$(id -u):$(id -g)" \
             $GROUP_ADD \
             -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$REPO_ROOT:/workspace" \
+            -v "$WORKSPACE_ROOT:/workspace" \
+            -v /var/www/shopstack-acme:/var/www/shopstack-acme \
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
             $ENV_FLAGS \
@@ -151,7 +155,7 @@ run_cli() {
 }
 
 needs_nginx_sync() {
-    desired="$REPO_ROOT/.shopstack-state/host-nginx"
+    desired="$WORKSPACE_ROOT/.shopstack-state/host-nginx"
     [ -d "$desired" ] || return 1
     if [ ! -f "$desired/.synced" ]; then
         return 0
@@ -172,9 +176,9 @@ set -e
 
 if [ "$STATUS" -eq 0 ] && needs_nginx_sync; then
     if [ "$(id -u)" -eq 0 ]; then
-        "$NGINX_SYNC" "$REPO_ROOT"
+        "$NGINX_SYNC" "$WORKSPACE_ROOT"
     else
-        sudo "$NGINX_SYNC" "$REPO_ROOT"
+        sudo "$NGINX_SYNC" "$WORKSPACE_ROOT"
     fi
     STATUS=$?
 fi

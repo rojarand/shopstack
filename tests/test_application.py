@@ -15,6 +15,7 @@ from shopstack.application import (
     check_http_health,
     extract_distribution,
     render_artifact_dockerfile,
+    render_entrypoint_script,
     retrieve_archive,
     sha256_file,
     verify_sha256,
@@ -126,7 +127,25 @@ def test_render_artifact_dockerfile_is_deterministic() -> None:
     assert first.startswith(f"FROM {base}\n")
     assert "COPY . /var/www/html/" in first
     assert "a2enmod rewrite" in first
+    assert "docker-php-ext-install" in first
+    assert "mysqli" in first
+    assert "pdo_mysql" in first
+    assert "ENTRYPOINT" in first
     assert "EXPOSE 80" in first
+
+
+def test_render_entrypoint_script_is_deterministic_and_complete() -> None:
+    first = render_entrypoint_script()
+    second = render_entrypoint_script()
+
+    assert first == second
+    assert first.startswith("#!/bin/sh\n")
+    assert "install/index_cli.php" in first
+    assert '--password="${PS_ADMIN_PASSWORD}"' in first
+    assert 'db_password="${DB_PASSWORD}"' in first
+    assert ".shopstack-installed" in first
+    assert 'rm -rf "$APP_ROOT/install"' in first
+    assert "chown -R www-data:www-data \\\n" in first
 
 
 def test_artifact_image_name_is_deterministic() -> None:
@@ -220,3 +239,12 @@ def test_build_artifact_raises_on_docker_failure(tmp_path: Path) -> None:
             runner=runner,
             urlopen=lambda url, timeout: _FakeResponse(release_bytes),
         )
+
+
+def test_render_entrypoint_script_has_valid_shell_syntax(tmp_path: Path) -> None:
+    script = tmp_path / "entrypoint.sh"
+    script.write_text(render_entrypoint_script(), encoding="utf-8")
+
+    result = subprocess.run(["sh", "-n", str(script)], check=False, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr

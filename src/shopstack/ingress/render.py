@@ -6,10 +6,9 @@ import hashlib
 
 from shopstack.config.models import ResolvedConfiguration
 from shopstack.ingress.models import DesiredIngress
+from shopstack.ports import project_upstream_port
 from shopstack.versioning.models import DeploymentLock
 
-_PORT_MIN = 20000
-_PORT_SPAN = 10000
 ACME_WEBROOT = "/var/www/shopstack-acme"
 HOST_TLS_DIR = "/etc/nginx/shopstack-tls"
 HOST_CONF_DIR = "/etc/nginx/conf.d"
@@ -28,12 +27,6 @@ def host_config_filename(organisation_id: str, project_id: str) -> str:
 def host_config_path(organisation_id: str, project_id: str) -> str:
     """Return the host path of a project's managed nginx configuration."""
     return f"{HOST_CONF_DIR}/{host_config_filename(organisation_id, project_id)}"
-
-
-def project_upstream_port(organisation_id: str, project_id: str) -> int:
-    """Return a deterministic loopback port for a project's application service."""
-    digest = hashlib.sha256(f"{organisation_id}/{project_id}".encode()).digest()
-    return _PORT_MIN + int.from_bytes(digest[:2], "big") % _PORT_SPAN
 
 
 def _proxy_location(upstream_host: str, upstream_port: int) -> str:

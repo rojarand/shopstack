@@ -196,3 +196,49 @@ def test_issue_rejects_mismatched_domains(tmp_path: Path) -> None:
 
     with pytest.raises(RenewalError, match="do not match"):
         manager.issue(["example.com"])
+
+
+def test_cli_tls_renew_all_skips_projects_not_due(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from shopstack.cli import main
+
+    cert = _self_signed_cert(["a.example.test"], days=90)
+    for project_id, tls_enabled in (("shop-a", True), ("shop-b", True), ("shop-c", False)):
+        project_dir = tmp_path / "projects" / project_id
+        project_dir.mkdir(parents=True)
+        (tmp_path / "organisation.toml").write_text(
+            'schema_version = 1\nid = "org"\nname = "Example"\n',
+            encoding="utf-8",
+        )
+        tls_block = ""
+        if tls_enabled:
+            tls_block = (
+                '\n[settings.tls]\nenabled = true\nprovider = "letsencrypt"\n'
+                'challenge = "http-01"\nemail = "ops@example.test"\n'
+            )
+        (project_dir / "project.toml").write_text(
+            f"""
+schema_version = 1
+id = "{project_id}"
+name = "Shop {project_id}"
+organisation = "org"
+domains = ["{project_id}.example.test"]
+{tls_block}
+""".lstrip(),
+            encoding="utf-8",
+        )
+        if tls_enabled:
+            storage = CertificateStorage(tmp_path / ".shopstack-state" / "org" / project_id / "tls")
+            storage.store(
+                private_key_pem="key", fullchain_pem=cert, domains=[f"{project_id}.example.test"]
+            )
+
+    monkeypatch.setenv("SHOPSTACK_NGINX_VERSION", "1.28.0")
+    assert main(["tls", "renew", "--all", str(tmp_path)]) == 0
+    captured = capsys.readouterr()
+    assert "org/shop-a: renew: not due" in captured.out
+    assert "org/shop-b: renew: not due" in captured.out
+    assert "shop-c" not in captured.out
