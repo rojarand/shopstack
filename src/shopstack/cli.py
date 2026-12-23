@@ -23,6 +23,7 @@ from shopstack.application import (
 from shopstack.backup import (
     BackupError,
     BackupService,
+    LiveDataCollector,
     ResticEngine,
     RestorePlan,
     RestoreService,
@@ -33,6 +34,7 @@ from shopstack.config import (
     ConfigurationError,
     LoadedConfiguration,
     ResolvedConfiguration,
+    init_project,
     load_configuration,
 )
 from shopstack.customisation import (
@@ -63,8 +65,10 @@ from shopstack.infrastructure import (
     require_approval,
 )
 from shopstack.ingress import (
+    ACME_WEBROOT,
     IngressError,
     detect_installed_nginx_version,
+    stage_tls_material,
     validate_installed_nginx_version,
     write_ingress_files,
 )
@@ -122,6 +126,46 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("version", help="Show the Shopstack version.")
+
+    init_parser = subparsers.add_parser(
+        "init",
+        help="Create configuration files for a new shop project.",
+    )
+    init_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    init_parser.add_argument(
+        "--organisation",
+        dest="organisation_id",
+        help="Organisation identifier (required when organisation.toml is new).",
+    )
+    init_parser.add_argument(
+        "--organisation-name",
+        help="Display name for a new organisation.",
+    )
+    init_parser.add_argument(
+        "--project",
+        dest="project_id",
+        required=True,
+        help="Project identifier to create.",
+    )
+    init_parser.add_argument(
+        "--name",
+        dest="project_name",
+        required=True,
+        help="Display name for the new project.",
+    )
+    init_parser.add_argument(
+        "--domain",
+        dest="domains",
+        action="append",
+        required=True,
+        help="Project domain (repeat for multiple domains).",
+    )
 
     validate_parser = subparsers.add_parser(
         "validate",
@@ -452,6 +496,11 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Renew even if the certificate is not yet due.",
             )
+            sub.add_argument(
+                "--all",
+                action="store_true",
+                help="Renew certificates for all TLS-enabled projects in the repository.",
+            )
 
     backup_parser = subparsers.add_parser("backup", help="Manage backups.")
     backup_subparsers = backup_parser.add_subparsers(dest="backup_command", required=True)
@@ -624,6 +673,27 @@ def _print_verify_report(report: VerificationReport) -> None:
     for name in sorted(report.networks):
         print(f"  {name}: {'present' if report.networks[name] else 'MISSING'}")
     print(f"verification: {'healthy' if report.healthy else 'failed'}")
+
+
+def _run_init(args: argparse.Namespace) -> int:
+    try:
+        organisation_path, project_path = init_project(
+            args.root,
+            organisation_id=args.organisation_id,
+            organisation_name=args.organisation_name,
+            project_id=args.project_id,
+            project_name=args.project_name,
+            domains=list(args.domains),
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    print(f"created: {organisation_path}")
+    print(f"created: {project_path}")
+    print(f"created: {project_path.parent / 'secrets.env.example'}")
+    print("next: create secrets.env from secrets.env.example, set chmod 600, then run validate")
+    return 0
 
 
 def _run_validate(args: argparse.Namespace) -> int:
@@ -1182,63 +1252,82 @@ def _run_reconcile(args: argparse.Namespace) -> int:
 _LETSENCRYPT_DIRECTORY = "https://acme-v02.api.letsencrypt.org/directory"
 
 
-def _run_tls(args: argparse.Namespace) -> int:
-    try:
-        configuration = _load_single_config(args.root, args.project_id)
-        domains = list(configuration.domains)
-        tls_settings = configuration.settings.tls
+def _tls_project(args: argparse.Namespace, configuration: ResolvedConfiguration) -> str | None:
+    domains = list(configuration.domains)
+    tls_settings = configuration.settings.tls
 
-        email = args.email or tls_settings.email
-        if email is None:
-            raise TlsError("ACME account email is required (set settings.tls.email or --email)")
-        directory = args.directory or _LETSENCRYPT_DIRECTORY
-        challenge = args.challenge or tls_settings.challenge
+    email = args.email or tls_settings.email
+    if email is None:
+        raise TlsError("ACME account email is required (set settings.tls.email or --email)")
+    directory = args.directory or _LETSENCRYPT_DIRECTORY
+    challenge = args.challenge or tls_settings.challenge
 
-        storage = CertificateStorage(
-            _state_dir(args) / configuration.organisation_id / configuration.project_id / "tls"
+    state_dir = _state_dir(args)
+    storage = CertificateStorage(
+        state_dir / configuration.organisation_id / configuration.project_id / "tls"
+    )
+
+    def client_factory(account_key_pem: str) -> LetEncryptClient:
+        return LetEncryptClient(
+            directory,
+            email,
+            account_key_pem,
+            verify_ssl=not getattr(args, "insecure", False),
         )
 
-        def client_factory(account_key_pem: str) -> LetEncryptClient:
-            return LetEncryptClient(
-                directory,
-                email,
-                account_key_pem,
-                verify_ssl=not getattr(args, "insecure", False),
-            )
+    def reload() -> None:
+        if args.reload_command:
+            subprocess.run(args.reload_command, shell=True, check=True)
 
-        def reload() -> None:
-            if args.reload_command:
-                subprocess.run(args.reload_command, shell=True, check=True)
+    manager = CertificateManager(client_factory, storage, reload=reload)
 
-        manager = CertificateManager(client_factory, storage, reload=reload)
+    http01: Http01Solver | None = None
+    dns01: Dns01Solver | None = None
+    if challenge == "http-01":
+        http01 = Http01Solver(args.webroot or Path(ACME_WEBROOT))
+    elif challenge == "dns-01":
+        if args.dns_file is None:
+            raise TlsError("--dns-file is required for the file DNS provider")
+        dns01 = Dns01Solver(FileDNSProvider(args.dns_file))
 
-        http01: Http01Solver | None = None
-        dns01: Dns01Solver | None = None
-        if challenge == "http-01":
-            http01 = Http01Solver(args.webroot or Path("/var/www/html"))
-        elif challenge == "dns-01":
-            if args.dns_file is None:
-                raise TlsError("--dns-file is required for the file DNS provider")
-            dns01 = Dns01Solver(FileDNSProvider(args.dns_file))
+    if args.tls_command == "issue":
+        state = manager.issue(domains, http01=http01, dns01=dns01)
+        stage_tls_material(state_dir, configuration)
+        return f"issued: {', '.join(domains)} (expires {state.not_after})"
+    if args.tls_command == "renew":
+        result = manager.renew(domains, http01=http01, dns01=dns01, force=args.force)
+        if result is None:
+            return "renew: not due"
+        stage_tls_material(state_dir, configuration)
+        return f"renewed: {', '.join(domains)} (expires {result.not_after})"
 
-        if args.tls_command == "issue":
-            state = manager.issue(domains, http01=http01, dns01=dns01)
-            print(f"issued: {', '.join(domains)} (expires {state.not_after})")
-        elif args.tls_command == "renew":
-            result = manager.renew(domains, http01=http01, dns01=dns01, force=args.force)
-            if result is None:
-                print("renew: not due")
-            else:
-                print(f"renewed: {', '.join(domains)} (expires {result.not_after})")
-        else:
-            status = manager.status()
-            if not status.present:
-                print("tls: no certificate issued")
-            else:
-                print(
-                    f"tls: {', '.join(status.domains)} expires {status.not_after} "
-                    f"({status.days_remaining} days)"
-                )
+    status = manager.status()
+    if not status.present:
+        return "tls: no certificate issued"
+    return (
+        f"tls: {', '.join(status.domains)} expires {status.not_after} "
+        f"({status.days_remaining} days)"
+    )
+
+
+def _run_tls(args: argparse.Namespace) -> int:
+    try:
+        if getattr(args, "all", False):
+            if args.project_id is not None:
+                raise TlsError("--all cannot be combined with --project")
+            loaded = load_configuration(args.root)
+            for item in loaded:
+                if not item.config.settings.tls.enabled:
+                    continue
+                message = _tls_project(args, item.config)
+                if message is not None:
+                    print(f"{item.config.organisation_id}/{item.config.project_id}: {message}")
+            return 0
+
+        configuration = _load_single_config(args.root, args.project_id)
+        message = _tls_project(args, configuration)
+        if message is not None:
+            print(message)
         return 0
     except _CLI_ERRORS as exc:
         _print_error(exc)
@@ -1299,25 +1388,61 @@ def _run_backup(args: argparse.Namespace) -> int:
             "web": f"{lock.components.web.server} {lock.components.web.version}",
         }
 
-        manifest = BackupService(engine).create(
-            project=project,
-            paths=paths,
-            repository=args.repository,
-            lock_sha256=lock_sha256(lock),
-            config_revision=_detect_config_revision(args.root),
-            components=components,
-            datasets=["config", "lock", "state"],
-        )
+        datasets = ["config", "lock", "state"]
+        temp_compose: Path | None = None
+        staging = state_dir / "backup" / "staging"
+        store = StateStore(_state_dir(args))
+        state = store.load(configuration.organisation_id, configuration.project_id)
+        try:
+            if state is not None:
+                compose_text = store.load_compose(
+                    configuration.organisation_id,
+                    configuration.project_id,
+                )
+                if compose_text is None:
+                    raise BackupError("recorded compose file is missing; cannot collect live data")
+                temp_compose = _write_temp_compose(compose_text)
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                app_volumes = state.services["app"].volumes if "app" in state.services else []
+                env_file = loaded.secret_file.path if loaded.secret_file is not None else None
+                collector = LiveDataCollector(
+                    temp_compose,
+                    state.compose_project_name,
+                    env_file=env_file,
+                )
+                collector.collect(
+                    engine=lock.components.database.engine,
+                    app_volumes=app_volumes,
+                    destination_dir=staging,
+                )
+                datasets.extend(["database", "application-data"])
 
-        manifest_dir = state_dir / "backup"
-        manifest_dir.mkdir(parents=True, exist_ok=True)
-        manifest_path = manifest_dir / "backup-manifest.json"
-        manifest_path.write_text(serialize_manifest(manifest), encoding="utf-8")
+            manifest = BackupService(engine).create(
+                project=project,
+                paths=paths,
+                repository=args.repository,
+                lock_sha256=lock_sha256(lock),
+                config_revision=_detect_config_revision(args.root),
+                components=components,
+                datasets=datasets,
+            )
+
+            manifest_dir = state_dir / "backup"
+            manifest_dir.mkdir(parents=True, exist_ok=True)
+            manifest_path = manifest_dir / "backup-manifest.json"
+            manifest_path.write_text(serialize_manifest(manifest), encoding="utf-8")
+        finally:
+            if temp_compose is not None:
+                temp_compose.unlink(missing_ok=True)
+            shutil.rmtree(staging, ignore_errors=True)
     except _CLI_ERRORS as exc:
         _print_error(exc)
         return 1
 
     print(f"backup created: {manifest.snapshot_id}")
+    print(f"datasets: {', '.join(manifest.datasets)}")
     print(f"manifest recorded: {manifest_path}")
     return 0
 
@@ -1378,6 +1503,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "version":
         print(f"shopstack {__version__}")
         return 0
+    if args.command == "init":
+        return _run_init(args)
     if args.command == "validate":
         return _run_validate(args)
     if args.command == "resolve":

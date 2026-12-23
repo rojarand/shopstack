@@ -11,10 +11,10 @@ Infrastructure is represented as provider-agnostic services. The initial Docker 
 | Service | Kind        | Image (from lock)          | State |
 |---------|-------------|----------------------------|-------|
 | `db`    | database    | locked database image      | stateful named volume |
-| `app`   | application | immutable application image | stateless, publishes `127.0.0.1:<port>:80` |
+| `app`   | application | immutable application image | stateful runtime-data volumes, publishes `127.0.0.1:<port>:80` |
 | `cache` | cache       | locked Redis image         | stateful named volume, only when Redis is enabled |
 
-Stateful services (database, cache) mount named volumes so data survives container replacement. The application container serves HTTP internally on port 80 and is bound to a deterministic loopback port per project. The `app` service uses the immutable application artifact built from the locked Apache/PHP runtime image.
+Stateful services mount named volumes so data survives container replacement; the application runtime-data paths are listed in [Runtime configuration and data](APPLICATION.md#runtime-configuration-and-data). The application container serves HTTP internally on port 80 and is bound to a deterministic loopback port per project. The `app` service uses the immutable application artifact built from the locked Apache/PHP runtime image.
 
 ## Host ingress
 
@@ -23,7 +23,7 @@ Nginx is not part of project Compose stacks. One host-installed nginx instance i
 - it owns public ports `80` and `443`;
 - it routes each project's configured domains to `http://127.0.0.1:<port>` using a deterministic per-project loopback port;
 - it terminates TLS when the project enables TLS, using certificates staged under `/etc/nginx/shopstack-tls`;
-- it serves `/.well-known/acme-challenge/` from `/var/www/shopstack-acme`.
+- it serves HTTP-01 challenges from the host-shared webroot documented in [TLS challenge types](TLS.md#challenge-types).
 
 Shopstack renders one managed server block per project into the host-visible state directory:
 
@@ -71,13 +71,9 @@ Unchanged configuration produces an all-`noop` plan, so repeated plan/apply runs
 
 ## CLI usage
 
-Resolve a lock first, then plan and apply:
+Resolve a lock as documented in [Versioning CLI usage](VERSIONING.md#cli-usage), then plan and apply:
 
 ```sh
-./bin/shopstack resolve examples/config \
-  --project example-shop --platform linux/amd64 \
-  --output locks/example-shop.lock.json
-
 ./bin/shopstack plan examples/config \
   --project example-shop --lock locks/example-shop.lock.json
 
@@ -123,7 +119,7 @@ Discrepancies are reported as drift: `missing`, `unmanaged`, `image-changed`, `c
 ./bin/shopstack verify examples/config --project example-shop
 ```
 
-It reports each service, volume and network, ending in `verification: healthy` (exit 0) or `verification: failed` (exit 1). Verification is read-only and never mutates the deployment.
+Use `--health-url URL` to include an application-level HTTP probe; its semantics are documented in [Application health checks](APPLICATION.md#application-health-checks). `verify` reports each service, volume and network, ending in `verification: healthy` (exit 0) or `verification: failed` (exit 1). Verification is read-only and never mutates the deployment.
 
 ## Secrets at apply time
 

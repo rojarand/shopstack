@@ -218,3 +218,17 @@ domains = ["shop-b.example.com"]
     assert by_project["shop-a"].secret_file.get("DATABASE_PASSWORD") == secret
     assert by_project["shop-b"].secret_file is None
     assert secret not in repr(by_project["shop-a"])
+
+
+def test_loopback_port_collision_across_projects_is_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_config(tmp_path, project_id="shop-a")
+    write_config(tmp_path, project_id="shop-b")
+    from shopstack.config import loader as loader_module
+
+    monkeypatch.setattr(loader_module, "project_upstream_port", lambda _org, _project: 20001)
+
+    with pytest.raises(ConfigurationError, match="loopback ingress port 20001"):
+        load_configuration(tmp_path)

@@ -14,7 +14,14 @@ Repository URLs are constructed from the destination type:
 
 ## Backup set
 
-A backup includes the project's deployment lock, deployment state directory and configuration files. Additional paths (for example application data or a database dump) can be added with `--paths`.
+A backup includes the project's deployment lock, deployment state directory and configuration files. Additional paths can be added with `--paths`.
+
+When the project has a recorded deployment, `shopstack backup create` also collects live data from the running stack before invoking Restic:
+
+- a consistent database dump from the `db` service (`mariadb-dump`, `mysqldump` or `pg_dump`);
+- compressed archives of each recorded persistent application volume target.
+
+The collected database dump and application archives are staged under the project's backup staging directory, included in the snapshot, and removed from the local staging directory after the backup completes. The manifest records datasets `config`, `lock`, `state`, and for live deployments `database` and `application-data`.
 
 ## Commands
 
@@ -46,6 +53,8 @@ Restore is guarded:
 2. a plan is displayed with the snapshot, target and exact recorded component versions;
 3. destructive restore requires explicit confirmation (`--approve` or an interactive prompt);
 4. the exact snapshot is restored without re-resolving versions.
+
+The restored tree contains configuration, lock, state and (when captured from a live deployment) the staged database dump and application volume archives under the state directory's `backup/staging` path. Database and volume data are restored by an operator from those artifacts using the exact recorded component versions.
 
 ```sh
 ./bin/shopstack restore \

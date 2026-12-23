@@ -46,7 +46,7 @@ Shopstack is implemented in Python, but Python is not a host prerequisite. The s
 - the Shopstack package and CLI;
 - required utilities such as Git and Docker Compose integration tooling.
 
-Shopstack ships a host-side bootstrap (`bin/shopstack` launcher, `scripts/install-docker.sh` and `scripts/install-nginx.sh`) that installs Docker Engine, the Docker Compose v2 plugin and the host nginx reverse proxy when they are missing, then builds and runs the pinned runtime image. The bootstrap is a POSIX shell script and does not require Python on the host. Shopstack may communicate with the Docker daemon through the supported Docker interface. The execution image and dependencies must be versioned and reproducible.
+Shopstack ships a host-side POSIX shell bootstrap that prepares host prerequisites and runs the pinned runtime image without requiring Python on the host. The operational bootstrap procedure is documented in [Bootstrap](OPERATIONS.md#1-bootstrap); its prerequisites and installer behaviour are not repeated here. Shopstack may communicate with the Docker daemon through the supported Docker interface. The execution image and dependencies must be versioned and reproducible.
 
 Development, CI and production administration should use the same declared runtime definition. The Python version used by Shopstack is independent of the PHP version used by a deployed application.
 
@@ -181,7 +181,7 @@ Infrastructure components may include:
 - certificate management;
 - monitoring/health checks.
 
-Host nginx owns the public HTTP and HTTPS ports and routes each project's configured domains to that project's application container over a deterministic loopback port. Nginx is installed and managed on the host by the bootstrap and a host-side synchronization script, not as a project Compose service. The application container serves HTTP internally. Shopstack manages only its own nginx configuration files, validates with `nginx -t` before reload, and records the installed host nginx version in the deployment lock.
+Host nginx owns the public HTTP and HTTPS ports and routes each project's configured domains to that project's application container over a deterministic loopback port. Nginx is managed on the host rather than as a project Compose service, and the application container serves HTTP internally. Ingress provider mechanics are documented in [Host ingress](INFRASTRUCTURE.md#host-ingress).
 
 The provider must use persistent volumes for data that must survive container replacement. It must not recreate stateful services unnecessarily when configuration is unchanged. Generated Compose files and deployment plans should be deterministic and traceable to their source configuration.
 

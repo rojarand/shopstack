@@ -9,6 +9,10 @@ name = "DATABASE_PASSWORD"
 purpose = "Password for the application database user"
 
 [[secrets]]
+name = "ADMIN_PASSWORD"
+purpose = "Initial PrestaShop administrator password"
+
+[[secrets]]
 name = "BACKUP_ENCRYPTION_KEY"
 purpose = "Encryption key for backup repositories"
 

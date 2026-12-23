@@ -26,6 +26,41 @@ def _atomic_write(path: Path, content: str, *, mode: int = 0o644) -> None:
     os.replace(tmp, path)
 
 
+def stage_tls_material(
+    state_dir: Path,
+    config: ResolvedConfiguration,
+    *,
+    require_certificate: bool = True,
+) -> bool:
+    """Stage or remove a project's TLS material for host nginx synchronization.
+
+    Returns True when certificates were staged.
+    """
+    state_dir = Path(state_dir)
+    root = desired_ingress_dir(state_dir)
+    key = project_key(config.organisation_id, config.project_id)
+    cert_stage = root / "tls" / f"{key}.crt"
+    key_stage = root / "tls" / f"{key}.key"
+    cert_stage.unlink(missing_ok=True)
+    key_stage.unlink(missing_ok=True)
+    if not config.settings.tls.enabled:
+        return False
+
+    tls_dir = state_dir / config.organisation_id / config.project_id / "tls"
+    cert_source = tls_dir / "cert.pem"
+    key_source = tls_dir / "private_key.pem"
+    if not cert_source.is_file() or not key_source.is_file():
+        if require_certificate:
+            raise IngressError(
+                "TLS is enabled but no issued certificate is available; "
+                "run `shopstack tls issue` before applying"
+            )
+        return False
+    _atomic_write(cert_stage, cert_source.read_text(encoding="utf-8"))
+    _atomic_write(key_stage, key_source.read_text(encoding="utf-8"), mode=0o600)
+    return True
+
+
 def write_ingress_files(
     state_dir: Path,
     config: ResolvedConfiguration,
@@ -37,20 +72,5 @@ def write_ingress_files(
     key = project_key(config.organisation_id, config.project_id)
     conf_path = root / "conf.d" / f"{key}.conf"
     _atomic_write(conf_path, ingress.config_text)
-
-    cert_stage = root / "tls" / f"{key}.crt"
-    key_stage = root / "tls" / f"{key}.key"
-    cert_stage.unlink(missing_ok=True)
-    key_stage.unlink(missing_ok=True)
-    if config.settings.tls.enabled:
-        tls_dir = state_dir / config.organisation_id / config.project_id / "tls"
-        cert_source = tls_dir / "cert.pem"
-        key_source = tls_dir / "private_key.pem"
-        if not cert_source.is_file() or not key_source.is_file():
-            raise IngressError(
-                "TLS is enabled but no issued certificate is available; "
-                "run `shopstack tls issue` before applying"
-            )
-        _atomic_write(cert_stage, cert_source.read_text(encoding="utf-8"))
-        _atomic_write(key_stage, key_source.read_text(encoding="utf-8"), mode=0o600)
+    stage_tls_material(state_dir, config)
     return root

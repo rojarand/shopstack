@@ -21,6 +21,7 @@ from shopstack.config.models import (
     Settings,
 )
 from shopstack.config.secrets import SECRET_FILE_NAME, SecretFile, resolve_secrets
+from shopstack.ports import project_upstream_port
 
 _IDENTIFIER_RE = re.compile(IDENTIFIER_PATTERN)
 
@@ -539,6 +540,27 @@ def load_configuration(
                 )
             else:
                 domain_owners[domain] = (item.config.project_id, index)
+
+    port_owners: dict[int, str] = {}
+    for item in loaded:
+        project_path = item.sources[-1]
+        port = project_upstream_port(
+            item.config.organisation_id,
+            item.config.project_id,
+        )
+        port_owner = port_owners.get(port)
+        if port_owner is not None:
+            diagnostics.append(
+                Diagnostic(
+                    source=project_path,
+                    field="settings.web",
+                    message=(
+                        f"loopback ingress port {port} is already used by project '{port_owner}'"
+                    ),
+                )
+            )
+        else:
+            port_owners[port] = item.config.project_id
 
     if diagnostics:
         raise ConfigurationError(diagnostics)

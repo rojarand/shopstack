@@ -19,6 +19,13 @@ _DB_DATA_PATHS = {
 }
 _DB_PORTS = {"mariadb": "3306", "mysql": "3306", "postgresql": "5432"}
 _APP_DB_USER = "shopstack"
+_APP_PERSISTENT_PATHS = {
+    "config": "/var/www/html/app/config",
+    "var": "/var/www/html/var",
+    "img": "/var/www/html/img",
+    "upload": "/var/www/html/upload",
+    "download": "/var/www/html/download",
+}
 
 
 def _database_name(project_id: str) -> str:
@@ -70,6 +77,7 @@ def render_stack(config: ResolvedConfiguration, lock: DeploymentLock) -> Desired
     )
 
     ingress = render_ingress(config, lock)
+    declared_secrets = {secret.name for secret in config.secrets}
     app_environment = {
         "APP_ENV": "production",
         "DB_HOST": "db",
@@ -77,7 +85,17 @@ def render_stack(config: ResolvedConfiguration, lock: DeploymentLock) -> Desired
         "DB_NAME": _database_name(project_id),
         "DB_USER": _APP_DB_USER,
         "DB_PASSWORD": "${DATABASE_PASSWORD}",
+        "PS_DOMAIN": config.domains[0],
+        "PS_SHOP_NAME": config.project_name,
+        "PS_ADMIN_EMAIL": f"admin@{config.domains[0]}",
+        "PS_ENABLE_SSL": "1" if config.settings.tls.enabled else "0",
     }
+    if "ADMIN_PASSWORD" in declared_secrets:
+        app_environment["PS_ADMIN_PASSWORD"] = "${ADMIN_PASSWORD}"
+    app_volumes = [
+        f"{_volume_name(project_id, f'app-{component}')}:{path}"
+        for component, path in _APP_PERSISTENT_PATHS.items()
+    ]
     services["app"] = DesiredService(
         name="app",
         image=artifact_image_name(
@@ -88,7 +106,9 @@ def render_stack(config: ResolvedConfiguration, lock: DeploymentLock) -> Desired
         kind=ServiceKind.APPLICATION,
         environment=app_environment,
         ports=[f"{ingress.upstream_host}:{ingress.upstream_port}:80"],
+        volumes=app_volumes,
         depends_on=["db"],
+        stateful=True,
     )
 
     if components.services.redis is not None:

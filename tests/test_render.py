@@ -47,6 +47,18 @@ def test_render_produces_database_application_and_cache_services(tmp_path: Path)
     assert stack.services["app"].ports == [
         f"127.0.0.1:{stack.ingress.upstream_port}:80"  # type: ignore[union-attr]
     ]
+    assert stack.services["app"].environment["PS_DOMAIN"] == "shop.example.com"
+    assert stack.services["app"].environment["PS_SHOP_NAME"] == "Example Shop"
+    assert stack.services["app"].environment["PS_ENABLE_SSL"] == "0"
+    assert "PS_ADMIN_PASSWORD" not in stack.services["app"].environment
+    assert stack.services["app"].volumes == [
+        "shopstack-shop-app-config-data:/var/www/html/app/config",
+        "shopstack-shop-app-var-data:/var/www/html/var",
+        "shopstack-shop-app-img-data:/var/www/html/img",
+        "shopstack-shop-app-upload-data:/var/www/html/upload",
+        "shopstack-shop-app-download-data:/var/www/html/download",
+    ]
+    assert stack.services["app"].stateful is True
     assert stack.ingress is not None
     assert stack.ingress.server == "nginx"
     assert stack.ingress.version == TEST_NGINX_VERSION
@@ -100,6 +112,11 @@ def test_compose_document_is_sorted_and_traceable(tmp_path: Path) -> None:
     assert app_labels["shopstack.config-digest"] == stack.services["app"].config_digest()
     assert "web" not in document["services"]
     assert document["volumes"] == {
+        "shopstack-shop-app-config-data": None,
+        "shopstack-shop-app-download-data": None,
+        "shopstack-shop-app-img-data": None,
+        "shopstack-shop-app-upload-data": None,
+        "shopstack-shop-app-var-data": None,
         "shopstack-shop-cache-data": None,
         "shopstack-shop-db-data": None,
     }
@@ -135,3 +152,51 @@ def test_postgresql_environment_and_data_path_are_defined() -> None:
     assert environment["POSTGRES_USER"] == "shopstack"
     assert environment["POSTGRES_PASSWORD"] == "${DATABASE_PASSWORD}"
     assert render_module._DB_DATA_PATHS["postgresql"] == "/var/lib/postgresql/data"
+
+
+def test_render_includes_admin_password_when_declared(tmp_path: Path) -> None:
+    root = tmp_path / "with-admin"
+    root.mkdir()
+    (root / "organisation.toml").write_text(
+        'schema_version = 1\nid = "org"\nname = "Example Organisation"\n',
+        encoding="utf-8",
+    )
+    project_dir = root / "projects" / "shop"
+    project_dir.mkdir(parents=True)
+    (project_dir / "project.toml").write_text(
+        """
+schema_version = 1
+id = "shop"
+name = "Example Shop"
+organisation = "org"
+domains = ["shop.example.com"]
+
+[[secrets]]
+name = "DATABASE_PASSWORD"
+purpose = "Database password"
+
+[[secrets]]
+name = "ADMIN_PASSWORD"
+purpose = "Initial admin password"
+
+[settings.application]
+version_policy = "pinned"
+version = "8.2.0"
+""".lstrip(),
+        encoding="utf-8",
+    )
+    from shopstack.config import load_configuration
+
+    config = load_configuration(root, project_id="shop")[0].config
+    from tests.support import TEST_NGINX_VERSION, fixture_catalog
+
+    lock = resolve_lock(
+        config,
+        fixture_catalog(),
+        platform="linux/amd64",
+        shopstack_version="0.1.0",
+        shopstack_revision="rev",
+        installed_web_server_version=TEST_NGINX_VERSION,
+    )
+    stack = render_stack(config, lock)
+    assert stack.services["app"].environment["PS_ADMIN_PASSWORD"] == "${ADMIN_PASSWORD}"

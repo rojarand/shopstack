@@ -46,7 +46,16 @@
 - Shopstack MUST manage only its own nginx configuration files, validate the complete configuration with `nginx -t`, reload nginx only after successful validation, and restore the previous managed configuration on failure.
 - The host bootstrap MUST install and start nginx when it is missing, using supported host package managers idempotently.
 - A deployment lock MUST record the installed host nginx version. Resolution, apply, restore and validation MUST fail when the recorded version differs from the installed host version rather than silently upgrading or downgrading.
-- Multiple projects MUST coexist on one host through distinct server names and distinct loopback upstream ports.
+- Multiple projects MUST coexist on one host through distinct server names and distinct loopback upstream ports; conflicting deterministic ports MUST be rejected during configuration validation.
+- HTTP-01 challenges MUST use the host-shared webroot served by host nginx, and certificate renewal MUST be schedulable across all TLS-enabled projects.
+- An application container MUST persist PrestaShop runtime data in named volumes, separate from immutable application code.
+
+## 5.1 Application runtime and initial setup
+
+- The PrestaShop artifact image MUST include the PHP extensions required by the application.
+- When an administrator password secret is declared, the application entrypoint MUST perform the initial PrestaShop CLI installation non-interactively and remove the installer directory afterward.
+- Application runtime data MUST be stored in persistent volumes so container replacement does not lose configuration, uploads, images or caches.
+- The framework MUST provide deterministic configuration scaffolding for a new project without overwriting existing files.
 
 ## 6. Deployment workflow
 
@@ -99,6 +108,7 @@ Initial backup destinations MUST include:
 - Backup manifests MUST record exact component versions, digests/checksums and restoration requirements.
 - Backups containing secrets or sensitive data MUST be encrypted.
 - Backup verification MUST be supported.
+- Live deployment backups MUST include a consistent database dump and persistent application data when a deployment is recorded.
 - Backup failure MUST be reported.
 - A single common backup engine SHOULD support both initial destinations. Restic is the proposed initial candidate, pending validation.
 

@@ -3,6 +3,11 @@
 from shopstack.backup.destinations import repository_url
 from shopstack.backup.engine import BackupEngine, ResticEngine
 from shopstack.backup.errors import BackupError, RestoreError, VerifyError
+from shopstack.backup.live import (
+    LiveDataCollector,
+    compose_exec_argv,
+    database_dump_command,
+)
 from shopstack.backup.manifest import (
     build_manifest,
     load_manifest,
@@ -24,6 +29,7 @@ __all__ = [
     "BackupManifest",
     "BackupService",
     "DestinationType",
+    "LiveDataCollector",
     "ResticEngine",
     "RestoreError",
     "RestorePlan",
@@ -32,6 +38,8 @@ __all__ = [
     "SnapshotInfo",
     "VerifyError",
     "build_manifest",
+    "compose_exec_argv",
+    "database_dump_command",
     "load_manifest",
     "repository_url",
     "serialize_manifest",

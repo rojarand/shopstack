@@ -38,7 +38,13 @@ if ! have_nginx; then
     esac
 fi
 
-mkdir -p /etc/nginx/conf.d /etc/nginx/shopstack-tls /var/www/shopstack-acme
+mkdir -p /etc/nginx/conf.d /etc/nginx/shopstack-tls \
+    /var/www/shopstack-acme/.well-known/acme-challenge
+chmod 0755 /var/www/shopstack-acme /var/www/shopstack-acme/.well-known \
+    /var/www/shopstack-acme/.well-known/acme-challenge
+if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+    chown -R "${SUDO_USER}" /var/www/shopstack-acme 2>/dev/null || true
+fi
 
 if command -v systemctl >/dev/null 2>&1; then
     systemctl enable --now nginx >/dev/null 2>&1 || true

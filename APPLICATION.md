@@ -18,11 +18,26 @@ Resolution selects a compatible stable release and copies the verified archive c
 1. retrieve the pinned upstream archive;
 2. verify its SHA-256 checksum;
 3. extract it into a clean build context (PrestaShop publishes a wrapper zip with a nested application archive, which is flattened);
-4. render a deterministic Dockerfile that layers the application onto the locked PHP runtime image;
-5. build the immutable artifact image;
-6. record build provenance.
+4. render a deterministic Dockerfile that layers the application onto the locked PHP runtime image and installs the PHP extensions PrestaShop requires (`mysqli`, `pdo_mysql`, `gd`, `intl`, `mbstring`, `zip`, `curl`, `bcmath`);
+5. add the container entrypoint that waits for the database, runs PrestaShop's non-interactive `install/index_cli.php` when `PS_ADMIN_PASSWORD` is supplied, and removes the installer directory after successful installation;
+6. build the immutable artifact image;
+7. record build provenance.
 
 The artifact image name is deterministic: `shopstack-app-<organisation>-<project>:<application-version>`. The rendered infrastructure uses this image for the application service, so the deployed application runtime is the built artifact rather than the raw PHP runtime.
+
+## Runtime configuration and data
+
+The application service receives its database connection, domain, shop name and TLS mode as environment variables. When the project declares `ADMIN_PASSWORD`, the entrypoint runs the PrestaShop CLI installer non-interactively and creates the initial administrator account. Without `ADMIN_PASSWORD`, the web installer remains available for a manual first install.
+
+Writable PrestaShop runtime data is mounted on named volumes so replacing the application container does not lose state:
+
+- `/var/www/html/app/config` - generated `parameters.php` and Symfony parameters;
+- `/var/www/html/var` - cache, logs and installation marker;
+- `/var/www/html/img` - product and category images;
+- `/var/www/html/upload` - uploaded customer files;
+- `/var/www/html/download` - downloadable product files.
+
+Application code remains in the immutable artifact image. Customisation changes belong in the customisation repository and are applied at build time, not by editing files inside a running container.
 
 ```sh
 ./bin/shopstack build examples/config \
@@ -44,9 +59,4 @@ Provenance is stored as `provenance.json` alongside deployment state, so the exa
 
 ## Application health checks
 
-`shopstack verify --health-url <url>` probes an application HTTP endpoint and includes the result in the verification report. A 2xx or 3xx response is treated as healthy; connection failures or error statuses fail verification. The probe never prints response bodies or secret values.
-
-```sh
-./bin/shopstack verify examples/config \
-  --project example-shop --health-url http://localhost/
-```
+Application-level health checks use the `verify --health-url URL` option documented in [Verification](INFRASTRUCTURE.md#verification). The probe requests the configured HTTP endpoint and includes the result in the verification report. A 2xx or 3xx response is treated as healthy; connection failures or error statuses fail verification. The probe never prints response bodies or secret values.

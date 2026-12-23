@@ -3,17 +3,11 @@
 ## Prerequisites
 
 - Git.
-- Root or `sudo` access on the host for the one-time Docker and nginx installation.
+- Root or `sudo` access on the host for the one-time host bootstrap.
+
+Host prerequisites and bootstrap procedures are documented in [Bootstrap](OPERATIONS.md#1-bootstrap). Run that bootstrap once before using the development commands below.
 
 A host Python installation is **not** required and must not become a runtime or development requirement. All Shopstack commands, tests, linters and type checks run in the Docker-controlled environment.
-
-Docker Engine, the Docker Compose v2 plugin and the host nginx reverse proxy are installed by Shopstack itself. The host-side launcher runs `scripts/install-docker.sh` automatically when Docker is missing or the daemon is not usable, and runs `scripts/install-nginx.sh` when nginx is missing, so a clean host can be bootstrapped with:
-
-```sh
-./bin/shopstack install
-```
-
-The installers are idempotent and support Debian/Ubuntu (apt), Fedora and the RHEL family (dnf). Unsupported distributions are reported with an actionable error. The Docker installer also adds the invoking user to the `docker` group. Provide secrets through environment variables or a project `secrets.env` file; the launcher forwards host environment variables for declared secrets and known settings, and reports the installed host nginx version to the CLI as `SHOPSTACK_NGINX_VERSION`. After an apply the launcher synchronizes managed host nginx configuration and reloads nginx when validation succeeds.
 
 ## Repository layout
 
@@ -28,10 +22,10 @@ The installers are idempotent and support Debian/Ubuntu (apt), Fedora and the RH
 - `tests/` - pytest test suite.
 - `Dockerfile` - pinned Python/uv runtime and development images.
 - `compose.yaml` - Docker Compose services used for development and CI.
-- `scripts/` - host-side installers for Docker and nginx and the managed nginx synchronization script.
+- `scripts/` - host-side installers for Docker, nginx and the TLS renewal timer, the managed nginx synchronization script and the live E2E acceptance script.
 - `docker/` - helper scripts used inside the execution image.
 - `pyproject.toml` and `uv.lock` - package metadata, tool configuration and locked dependencies.
-- `*.md` - architecture, requirements, implementation plan, decisions and operational documentation.
+- `*.md` - documentation mapped and governed by [DOCUMENTATION.md](DOCUMENTATION.md).
 
 ## Supported Python and dependency policy
 
@@ -44,7 +38,7 @@ The installers are idempotent and support Debian/Ubuntu (apt), Fedora and the RH
 
 ## Development commands
 
-Run the runtime CLI through the host launcher (installs Docker on first use and builds the image):
+Run the runtime CLI through the host launcher (after the bootstrap in [OPERATIONS](OPERATIONS.md#1-bootstrap)):
 
 ```sh
 ./bin/shopstack version
@@ -56,7 +50,7 @@ Build the images directly:
 docker compose build
 ```
 
-Run the runtime CLI directly (commands that read the host nginx version require `SHOPSTACK_NGINX_VERSION` unless run through `./bin/shopstack`):
+Run the runtime CLI directly (commands that read the host nginx version require `SHOPSTACK_NGINX_VERSION` unless run through the launcher):
 
 ```sh
 docker compose run --rm -e SHOPSTACK_NGINX_VERSION="$(nginx -v 2>&1 | sed -n 's/.*nginx\/\([0-9][0-9.]*\).*/\1/p')" shopstack version

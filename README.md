@@ -2,55 +2,29 @@
 
 Shopstack is a declarative, reproducible infrastructure and application deployment framework. It is intended to support multiple independently configured projects, initially focusing on e-commerce applications such as PrestaShop, with room for WooCommerce, Magento and other application types.
 
-## Getting started
+Documentation is organised around a single source of truth per topic. This README is the entry point and map; it does not duplicate procedures, commands or design principles. The ownership rules are defined in [Documentation specification and map](DOCUMENTATION.md).
 
-Shopstack bootstraps its own execution environment. The host-side launcher installs Docker Engine, the Docker Compose v2 plugin and the host nginx reverse proxy when they are missing, ensures the Docker daemon is usable, builds the pinned runtime image, and runs the CLI inside it.
+## Where to look
 
-Provide any required secrets as environment variables (or in a project `secrets.env` file) and run the installer once:
-
-```sh
-DATABASE_PASSWORD=... ./bin/shopstack install
-```
-
-After that, run commands with:
-
-```sh
-./bin/shopstack version
-```
-
-No host Python installation is required. Installing Docker or starting the daemon requires root, so the launcher may prompt for `sudo` once; it adds the current user to the `docker` group so later runs need no elevated access. Host environment variables for declared project secrets and known settings (`SHOPSTACK_REVISION`, `RESTIC_PASSWORD`, `RCLONE_CONFIG`, DNS credentials) are forwarded into the runtime container.
-
-## Documentation
-
-- [Architecture](ARCHITECTURE.md) — enduring system structure and runtime behaviour.
-- [Requirements specification](SPECIFICATION.md) — functional and non-functional requirements.
-- [Implementation plan](IMPLEMENTATION_PLAN.md) — phased delivery roadmap.
-- [Configuration guide](CONFIGURATION.md) - schemas, precedence, examples and secret-file rules.
-- [Versioning and locks](VERSIONING.md) - compatibility metadata, version policies, lock schema and restore mode.
-- [Infrastructure and planning](INFRASTRUCTURE.md) - Compose rendering, desired-vs-observed planning, state, status and verification.
-- [Application integrations](APPLICATION.md) - PrestaShop retrieval, artifact build, provenance and health checks.
-- [Customisations](CUSTOMISATION.md) - development workspace, change detection and capture.
-- [TLS](TLS.md) - Let's Encrypt issuance, renewal and certificate lifecycle.
-- [Backup and restore](BACKUP.md) - Restic backups, manifests and guarded restore.
-- [Release policy](RELEASE.md) - versioning, schema compatibility and supported environment.
-- [Architecture decisions](DECISIONS.md) — decisions and rationale.
-- [Operations guide](OPERATIONS.md) — deployment, backup, restoration and maintenance.
-- [Contributing guide](CONTRIBUTING.md) - Docker-only development workflow, supported Python policy and quality gates.
-- [Agent instructions](AGENTS.md) — rules for contributors and coding agents.
-
-## Design principles
-
-1. Git is the source of truth for non-secret desired configuration.
-2. Desired configuration, secrets, generated state and runtime data are separate.
-3. Deployments are declarative, planned, reviewable and idempotent.
-4. Production deployments use pinned, recorded component versions and immutable image references wherever possible.
-5. Restores reproduce the versions recorded in the backup/deployment manifest; they do not silently upgrade.
-6. Destructive actions require explicit safeguards and confirmation.
-7. Application integrations and infrastructure providers are modular.
-8. The Shopstack runtime itself is executed in a Docker-controlled Python environment; the host does not need Python installed.
-9. Shopstack bootstraps its own execution prerequisites: Docker Engine, Docker Compose and host nginx are installed by Shopstack when missing.
-10. Host nginx is a shared reverse proxy outside project Docker Compose stacks. It owns public HTTP/HTTPS ports and routes each project's domains to a deterministic loopback port.
+| I want to... | Read |
+|--------------|------|
+| Understand the project scope and documentation map | This README and [DOCUMENTATION.md](DOCUMENTATION.md) |
+| Read the normative requirements | [SPECIFICATION.md](SPECIFICATION.md) |
+| Understand the enduring system architecture | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Bootstrap a host and create a new shop | [OPERATIONS.md](OPERATIONS.md), starting with [Bootstrap](OPERATIONS.md#1-bootstrap) and [New shop runbook](OPERATIONS.md#2-new-shop-runbook) |
+| Define organisation, project and secret configuration | [CONFIGURATION.md](CONFIGURATION.md) |
+| Understand compatibility metadata, version policies, locks and restore mode | [VERSIONING.md](VERSIONING.md) |
+| Understand Compose rendering, planning, apply, state, status, verification and host ingress | [INFRASTRUCTURE.md](INFRASTRUCTURE.md) |
+| Understand PrestaShop artifact builds, runtime behaviour, persistent data and health checks | [APPLICATION.md](APPLICATION.md) |
+| Work with customisation workspaces, capture and patch reconciliation | [CUSTOMISATION.md](CUSTOMISATION.md) |
+| Issue, renew, deploy or schedule TLS certificates | [TLS.md](TLS.md) |
+| Configure or operate backups and restores | [BACKUP.md](BACKUP.md) |
+| Check release, schema compatibility and supported environment policy | [RELEASE.md](RELEASE.md) |
+| Develop, test, lint or type-check Shopstack | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Read architecture decision records | [DECISIONS.md](DECISIONS.md) |
+| Review delivery history and evidence | [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) |
+| Follow rules for coding agents | [AGENTS.md](AGENTS.md) |
 
 ## Status
 
-This documentation describes the intended architecture. Implementation progress belongs in `IMPLEMENTATION_PLAN.md` and release history.
+Documentation describes the intended system. Delivery evidence and historical progress are recorded in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md); release policy is in [RELEASE.md](RELEASE.md).

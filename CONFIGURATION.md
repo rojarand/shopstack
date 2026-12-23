@@ -26,6 +26,8 @@ A deployment/configuration repository uses this layout:
 
 A complete non-secret example is available in [`examples/config`](examples/config). The corresponding secret template is [`examples/config/projects/example-shop/secrets.env.example`](examples/config/projects/example-shop/secrets.env.example).
 
+Use `shopstack init` to create a compliant organisation/project skeleton and `secrets.env.example` template; the scaffold command is documented only in the [New shop runbook](OPERATIONS.md#2-new-shop-runbook). Generated projects declare `DATABASE_PASSWORD` and `ADMIN_PASSWORD`. `ADMIN_PASSWORD` enables non-interactive PrestaShop CLI installation when the application container starts.
+
 ## Precedence
 
 Configuration is merged deterministically in this order, with later layers overriding earlier ones:
