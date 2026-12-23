@@ -59,9 +59,4 @@ Provenance is stored as `provenance.json` alongside deployment state, so the exa
 
 ## Application health checks
 
-`shopstack verify --health-url <url>` probes an application HTTP endpoint and includes the result in the verification report. A 2xx or 3xx response is treated as healthy; connection failures or error statuses fail verification. The probe never prints response bodies or secret values.
-
-```sh
-./bin/shopstack verify examples/config \
-  --project example-shop --health-url http://localhost/
-```
+Application-level health checks use the `verify --health-url URL` option documented in [Verification](INFRASTRUCTURE.md#verification). The probe requests the configured HTTP endpoint and includes the result in the verification report. A 2xx or 3xx response is treated as healthy; connection failures or error statuses fail verification. The probe never prints response bodies or secret values.

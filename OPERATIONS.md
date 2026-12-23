@@ -10,22 +10,22 @@ Shopstack installs its own execution prerequisites. Provide required secrets as 
 ./bin/shopstack install
 ```
 
-The launcher detects a missing or unusable Docker Engine/Compose v2 plugin, runs `scripts/install-docker.sh` (via `sudo` when not root), starts the Docker daemon if needed, adds the current user to the `docker` group, installs host nginx through `scripts/install-nginx.sh` when nginx is missing, and builds the pinned runtime image. It reports the installed nginx version to the runtime CLI. It is idempotent and safe to re-run. Unsupported distributions fail with an actionable error instead of being guessed. Subsequent commands run through the same launcher, for example `./bin/shopstack version`.
+The launcher detects a missing or unusable Docker Engine/Compose v2 plugin, runs `scripts/install-docker.sh` (via `sudo` when not root), starts the Docker daemon if needed, adds the current user to the `docker` group, installs host nginx through `scripts/install-nginx.sh` when nginx is missing, and builds the pinned runtime image. It reports the installed nginx version to the runtime CLI. It is idempotent and safe to re-run. Unsupported distributions fail with an actionable error instead of being guessed. Subsequent commands run through the same launcher.
 
 Host environment variables for declared project secrets and known settings (`SHOPSTACK_REVISION`, `RESTIC_PASSWORD`, `RCLONE_CONFIG`, DNS credentials) are forwarded into the runtime container without being printed. The launcher also forwards the installed host nginx version as `SHOPSTACK_NGINX_VERSION`.
 
 ## Host nginx ingress
 
-Shopstack manages one shared host nginx instance outside project Compose stacks. Apply stages desired server blocks and TLS material in `<state-dir>/host-nginx/`; the host launcher synchronizes them into `/etc/nginx/conf.d/shopstack-*.conf` and `/etc/nginx/shopstack-tls/`, runs `nginx -t`, and reloads nginx only on success. On validation failure it restores the previous managed configuration and exits non-zero.
+Host ingress architecture, managed file layout, validation and rollback are documented in [Host ingress](INFRASTRUCTURE.md#host-ingress).
 
-Operators must not edit Shopstack-managed nginx files directly. Change project domains or TLS settings in Git, re-resolve the lock when the host nginx version changes, and re-apply. Inspect `shopstack status` for the recorded ingress port and configuration path and nginx logs for request handling.
+Operators must not edit Shopstack-managed nginx files directly. Change project domains or TLS settings in Git, re-resolve the lock when the host nginx version changes, and re-apply. Use `shopstack status` for the recorded ingress port and configuration path and nginx logs for request handling.
 
 Do not install or rely on a host Python runtime.
 
 ## 2. New shop runbook
 
-1. From the framework repository, bootstrap the host once: `./bin/shopstack install`.
-2. Create a deployment repository and scaffold a project:
+1. Bootstrap the host once as described in [Bootstrap](#1-bootstrap).
+2. Create a deployment repository and scaffold the project with the only maintained `shopstack init` example:
 
    ```sh
    mkdir /srv/deployments/example-org && cd /srv/deployments/example-org
@@ -35,28 +35,14 @@ Do not install or rely on a host Python runtime.
      --domain www.shop-a.example.com
    ```
 
-3. Copy `projects/shop-a/secrets.env.example` to `secrets.env`, set restrictive permissions (`chmod 600`), and fill `DATABASE_PASSWORD` and `ADMIN_PASSWORD`.
-4. Validate, resolve and build:
-
-   ```sh
-   /path/to/shopstack/bin/shopstack validate . --require-secrets
-   /path/to/shopstack/bin/shopstack resolve . --project shop-a \
-     --output locks/shop-a.lock.json
-   /path/to/shopstack/bin/shopstack build . --project shop-a \
-     --lock locks/shop-a.lock.json
-   ```
-
-5. If the project enables TLS, issue the certificate before apply (see [TLS](TLS.md)); HTTP-01 uses the host-shared `/var/www/shopstack-acme` webroot.
-6. Apply with explicit confirmation, then verify:
-
-   ```sh
-   /path/to/shopstack/bin/shopstack apply . --project shop-a \
-     --lock locks/shop-a.lock.json --auto-approve
-   /path/to/shopstack/bin/shopstack verify . --project shop-a
-   ```
-
-7. Confirm DNS points the project domains at the host and that host ports 80 and 443 are reachable. The host launcher synchronizes `/etc/nginx/conf.d/shopstack-*.conf`, validates with `nginx -t`, reloads nginx and prints the project ingress port in `shopstack status`.
-8. Install the TLS renewal schedule once per deployment host: `sudo scripts/install-tls-timer.sh /srv/deployments/example-org`.
+3. Create `projects/shop-a/secrets.env` from the generated template and apply the rules in [Secrets](CONFIGURATION.md#secrets).
+4. Validate the repository using the command reference in [Validation](CONFIGURATION.md#validation).
+5. Resolve the deployment lock using the command reference in [Versioning CLI usage](VERSIONING.md#cli-usage).
+6. Build the immutable application artifact using the command reference in [Artifact build](APPLICATION.md#artifact-build).
+7. If the project enables TLS, issue the certificate using [TLS commands](TLS.md#commands).
+8. Review and apply the deployment plan, then verify the deployment using the command reference in [Infrastructure CLI usage](INFRASTRUCTURE.md#cli-usage).
+9. Confirm DNS points the project domains at the host and that host ports 80 and 443 are reachable. The launcher synchronizes ingress configuration as described in [Host ingress](INFRASTRUCTURE.md#host-ingress); `shopstack status` prints the project ingress port.
+10. Install the certificate renewal schedule as documented in [Renewal schedule and host reload](TLS.md#renewal-schedule-and-host-reload).
 
 A disposable live acceptance harness is available at `scripts/e2e-acceptance.sh`.
 
@@ -97,9 +83,7 @@ Never edit generated server-side files as a substitute for changing desired conf
 
 ## 6. TLS operations
 
-Shopstack should issue certificates through Let's Encrypt and renew them automatically.
-
-Certificates are renewed by `shopstack tls renew --all`, scheduled by `scripts/install-tls-timer.sh`. Renewed certificates are staged, validated with nginx and reloaded by the host launcher.
+Certificate lifecycle, commands, challenge configuration and renewal scheduling are documented in [TLS](TLS.md).
 
 Operators should monitor:
 - certificate expiry;
@@ -112,6 +96,8 @@ A renewal failure must alert operators while retaining the currently valid certi
 
 ## 7. Backup policy
 
+Destinations, backup collection, manifest content and backup/restore commands are documented in [Backup and Restore](BACKUP.md).
+
 Each project must declare:
 - one or more destinations;
 - schedule and timezone;
@@ -121,13 +107,7 @@ Each project must declare:
 - verification cadence;
 - alerting destination/policy.
 
-Initial supported destination types:
-- Google Drive via rclone;
-- remote Linux host/disk via SFTP/SSH.
-
 Use a separate repository per project and preferably separate credentials/permissions per destination. Keep at least one backup copy off the production host. A local staging cache is not a backup destination by itself.
-
-Backups must be encrypted. The backup manifest must include the deployment lock and exact component identifiers, but never secret values.
 
 ## 8. Backup verification
 
@@ -142,18 +122,9 @@ Record verification date, result, backup identifier and any limitations.
 
 ## 9. Restore procedure
 
-1. Select the intended backup and destination.
-2. Verify repository access and backup integrity.
-3. Read the manifest and recorded deployment lock.
-4. Check platform compatibility and availability of required images/artifacts.
-5. Check that required secret references can be supplied.
-6. Generate and review the restore plan.
-7. Confirm destructive effects and target.
-8. Restore into the intended environment.
-9. Verify database, persistent files, containers, TLS and application health.
-10. Record restore provenance and resulting state.
+Use the guarded restore workflow and command reference in [Restore](BACKUP.md#restore).
 
-If a required version is unavailable or incompatible, stop and report it. Do not substitute a newer version automatically.
+Before restoring, confirm target identity, required secrets, platform compatibility and image availability. After restoring, verify database, persistent files, containers, TLS and application health and record provenance. If a required version is unavailable or incompatible, stop and report it; do not substitute a newer version automatically.
 
 ## 10. Incident handling
 

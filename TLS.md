@@ -2,7 +2,7 @@
 
 **Status:** Let's Encrypt ACME lifecycle (M8 baseline).
 
-Shopstack manages TLS certificates through ACME (Let's Encrypt and compatible test servers). The configured `settings.tls` (provider, challenge type, email, DNS provider) drives the lifecycle; the project domains come from `domains`. Host nginx is the TLS-terminating reverse proxy: when TLS is enabled, the managed server block redirects HTTP to HTTPS and references host certificate paths under `/etc/nginx/shopstack-tls/`. Applying a TLS-enabled project requires an issued certificate, and the host launcher stages and validates it with the rest of the nginx configuration before reloading.
+Shopstack manages TLS certificates through ACME (Let's Encrypt and compatible test servers). The configured `settings.tls` (provider, challenge type, email, DNS provider) drives the lifecycle; the project domains come from `domains`. Host nginx is the TLS-terminating reverse proxy; host certificate paths and synchronization mechanics are documented in [Host ingress](INFRASTRUCTURE.md#host-ingress). Applying a TLS-enabled project requires an issued certificate.
 
 ## Challenge types
 
@@ -41,7 +41,7 @@ Options:
 
 ## Renewal schedule and host reload
 
-Every successful `tls issue` or `tls renew` stages the new certificate and key into the host-visible ingress state directory. The host launcher then synchronizes the certificate to `/etc/nginx/shopstack-tls/`, runs `nginx -t`, and reloads host nginx only when validation passes.
+Every successful `tls issue` or `tls renew` stages the new certificate and key into the host-visible ingress state directory. The host launcher then synchronizes and reloads host nginx as documented in [Host ingress](INFRASTRUCTURE.md#host-ingress).
 
 `shopstack tls renew --all` renews every TLS-enabled project in the repository that is within the renewal window. Install a daily host schedule with:
 
@@ -53,11 +53,4 @@ The script installs a systemd timer when systemd is available and otherwise writ
 
 ## Local testing
 
-Pebble is a local ACME test server that does not need a public domain or real DNS. Point `--directory` at a running Pebble instance and use `--insecure`:
-
-```sh
-./bin/shopstack tls issue examples/config \
-  --project example-shop \
-  --directory https://localhost:14000/dir --insecure \
-  --webroot /var/www/shopstack-acme
-```
+Pebble is a local ACME test server that does not need a public domain or real DNS. Use the `tls issue` command from [Commands](#commands) with `--directory https://localhost:14000/dir --insecure` pointed at a running Pebble instance.
