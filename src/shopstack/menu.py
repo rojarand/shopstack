@@ -29,6 +29,9 @@ class MenuApp:
         self.root = Path(root)
         self._workspace_root = self.root.resolve()
         self._host_workspace_root = os.environ.get("SHOPSTACK_HOST_WORKSPACE_ROOT")
+        self._active_config: ResolvedConfiguration | None = None
+        self._host_sync_pending = False
+        self._exit_requested = False
         self._input = input_func
         self._output = output
         self._secret_input = secret_input
@@ -110,7 +113,10 @@ class MenuApp:
                     ("Exit", "leave the interactive menu", lambda: self._exit()),
                 ],
             )
-            if choice is None:
+            if self._host_sync_pending:
+                self._finish_host_sync_prompt()
+                self._host_sync_pending = False
+            if choice is None or self._exit_requested:
                 return 0
 
     def _exit(self) -> None:
@@ -207,7 +213,43 @@ class MenuApp:
         if code != 0:
             self._output(f"Command failed with exit code {code}.")
             return False
+        if argv and (
+            argv[0] == "apply"
+            or (argv[0] == "tls" and len(argv) > 1 and argv[1] in {"issue", "renew"})
+        ):
+            self._host_sync_pending = True
         return True
+
+    def _finish_host_sync_prompt(self) -> None:
+        self._output("")
+        self._output("Host nginx configuration has been staged but is not active yet.")
+        config = self._active_config
+        if config is not None:
+            scheme = "https" if config.settings.tls.enabled else "http"
+            for domain in config.domains:
+                self._output(f"Shop address after nginx reload: {scheme}://{domain}/")
+            self._output(
+                f"Check that DNS for {', '.join(config.domains)} points at this host's "
+                "public IP address."
+            )
+        self._output("Check that the router/firewall allows TCP 80 and TCP 443 to this host.")
+        self._output(
+            "The first application start runs the PrestaShop installer; if the page is "
+            "not ready immediately, wait a minute and retry."
+        )
+        self._output(
+            "The host launcher synchronizes /etc/nginx/conf.d and reloads nginx only "
+            "after this menu exits."
+        )
+        if self._confirm(
+            "Exit the menu now so host nginx can be synchronized and reloaded?",
+            default=True,
+        ):
+            self._output("Exiting menu so the host launcher can apply the ingress changes.")
+            self._exit_requested = True
+        self._output(
+            "Reminder: host nginx will not be reloaded until you exit the menu (option 9)."
+        )
 
     def _load_projects(self) -> tuple[ResolvedConfiguration, ...]:
         try:
@@ -224,6 +266,7 @@ class MenuApp:
             return None
         if len(projects) == 1:
             config = projects[0]
+            self._active_config = config
             self._output(f"Using project {config.organisation_id}/{config.project_id}.")
             return config
         self._output("Projects:")
@@ -236,6 +279,7 @@ class MenuApp:
             raw = self._ask("Select project number or id")
             for index, config in enumerate(projects, start=1):
                 if raw == str(index) or raw == config.project_id:
+                    self._active_config = config
                     return config
             self._output("Select a listed project number or id.")
 
@@ -275,9 +319,15 @@ class MenuApp:
         for secret in config.secrets:
             while True:
                 value = self._secret_input(f"{secret.name}: ")
-                if value:
-                    break
-                self._output("A value is required.")
+                if not value:
+                    self._output("A value is required.")
+                    continue
+                if secret.name == "ADMIN_PASSWORD" and not (8 <= len(value) <= 72):
+                    self._output(
+                        "ADMIN_PASSWORD must be between 8 and 72 characters for PrestaShop."
+                    )
+                    continue
+                break
             lines.append(f"{secret.name}={value}\n")
         secrets_path.write_text("".join(lines), encoding="utf-8")
         os.chmod(secrets_path, 0o600)
@@ -337,6 +387,7 @@ class MenuApp:
         config = self._project_config(project_id)
         if config is None:
             return 0
+        self._active_config = config
         if not self._ensure_secrets(config):
             return 0
         if not self._run(

@@ -34,6 +34,8 @@ Running the launcher with no arguments also opens the menu. It presents outcome-
 
 Run the menu from a deployment repository, not from the Shopstack framework repository. If the framework repository is detected, the menu warns and refuses to create a new shop there; create a separate deployment directory on the host and launch the menu from that directory instead. Only the directory the launcher is run from is mounted into the container: use `.` or a relative path inside that directory, or enter the equivalent host path under the mounted workspace directory. Paths outside the mounted workspace are rejected with instructions.
 
+After an apply or TLS issue/renew, the menu explains that host nginx changes are staged but not active yet, prints the expected shop addresses, DNS and firewall checks, and asks whether to exit so the host launcher can synchronize `/etc/nginx/conf.d` and reload nginx. Host nginx is not reloaded while the menu process remains open.
+
 ## 2. New shop runbook
 
 1. Bootstrap the host once as described in [Bootstrap](#1-bootstrap).

@@ -147,6 +147,7 @@ def test_render_entrypoint_script_is_deterministic_and_complete() -> None:
     assert 'rm -rf "$APP_ROOT/install"' in first
     assert "chown -R www-data:www-data \\\n" in first
     assert 'mkdir -p "$theme_dir/assets/cache"' in first
+    assert "PS_ADMIN_PASSWORD must be between 8 and 72 characters" in first
 
 
 def test_artifact_image_name_is_deterministic() -> None:

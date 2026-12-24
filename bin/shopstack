@@ -147,7 +147,6 @@ run_cli() {
             -v /var/www/shopstack-acme:/var/www/shopstack-acme \
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
-        -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
             $ENV_FLAGS \
             shopstack:0.1.0 \
@@ -163,7 +162,6 @@ run_cli() {
             -v /var/www/shopstack-acme:/var/www/shopstack-acme \
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
-        -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
             $ENV_FLAGS \
             shopstack:0.1.0 \

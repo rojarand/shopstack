@@ -61,7 +61,7 @@ def test_menu_deploy_flow_delegates_to_existing_commands(tmp_path: Path) -> None
             "",  # default lock path
             "",  # resolve/update lock: yes
             "",  # apply plan: yes
-            "9",  # Exit
+            "",  # exit menu so host nginx syncs: yes
         ]
     )
     app = MenuApp(
@@ -125,7 +125,7 @@ def test_menu_new_shop_wizard_creates_config_secrets_and_lock(tmp_path: Path) ->
             "",  # create secrets.env: yes
             "",  # deploy now: yes
             "",  # apply plan: yes
-            "9",  # Exit
+            "",  # exit menu so host nginx syncs: yes
         ]
     )
     secrets = iter(["db-secret", "admin-secret"])
@@ -253,3 +253,32 @@ def test_menu_maps_host_path_under_workspace_root(tmp_path: Path) -> None:
     assert (target_host_path / "projects" / "new-shop" / "project.toml").is_file()
     assert calls[0][0] == "init"
     assert calls[0][1] == str(target_host_path)
+
+
+def test_menu_secret_prompt_validates_admin_password_length(tmp_path: Path) -> None:
+    from shopstack.config import init_project, load_configuration
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    output: list[str] = []
+    secrets = iter(["db-password", "short", "long-enough-password"])
+    app = MenuApp(
+        lambda _argv: 0,
+        root=tmp_path,
+        input_func=lambda _prompt: "",
+        output=output.append,
+        secret_input=lambda _prompt: next(secrets),
+    )
+
+    assert app._ensure_secrets(config) is True
+    rendered = "\n".join(output)
+    assert "ADMIN_PASSWORD must be between 8 and 72 characters" in rendered
+    secrets_text = (tmp_path / "projects" / "shop" / "secrets.env").read_text(encoding="utf-8")
+    assert "ADMIN_PASSWORD=long-enough-password" in secrets_text

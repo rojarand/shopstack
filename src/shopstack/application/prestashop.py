@@ -59,6 +59,14 @@ set -eu
 APP_ROOT=/var/www/html
 MARKER="$APP_ROOT/var/.shopstack-installed"
 
+if [ -n "${PS_ADMIN_PASSWORD:-}" ]; then
+    admin_password_length=${#PS_ADMIN_PASSWORD}
+    if [ "$admin_password_length" -lt 8 ] || [ "$admin_password_length" -gt 72 ]; then
+        echo "shopstack: PS_ADMIN_PASSWORD must be between 8 and 72 characters" >&2
+        exit 1
+    fi
+fi
+
 mkdir -p "$APP_ROOT/var" "$APP_ROOT/img" "$APP_ROOT/upload" \
     "$APP_ROOT/download" "$APP_ROOT/app/config"
 chown -R www-data:www-data \

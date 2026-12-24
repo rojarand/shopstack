@@ -278,3 +278,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Menu path resolution now maps host paths under the mounted workspace directory into the container workspace and rejects paths outside it with actionable guidance and no traceback; the launcher forwards `SHOPSTACK_HOST_WORKSPACE_ROOT` for this purpose. `shopstack init` now validates identifiers and configuration before creating directories and reports root creation or write errors as clean configuration diagnostics. Menu prompts validate organisation and project identifiers before calling `init`. Added tests for outside-workspace rejection, host path mapping, invalid identifier rejection without directory creation and clean root creation errors.
 - **Evidence:** `pytest` (208 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files).
+
+## Menu ingress and password feedback
+
+- **Status:** Implemented.
+- **Delivered:** After a successful apply or TLS issue/renew, the menu now explains that host nginx configuration is staged but not active, prints expected shop URLs, DNS/firewall checks, first-install timing guidance, and offers to exit the menu so the host launcher can synchronize and reload nginx. Added `ADMIN_PASSWORD` length validation (8 to 72 characters) in the menu secret prompt and in the PrestaShop container entrypoint with a clear error message. Fixed duplicate mounted-workspace environment forwarding in the launcher.
+- **Evidence:** `pytest` (209 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files); `sh -n bin/shopstack`.
