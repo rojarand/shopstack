@@ -32,6 +32,8 @@ Run the menu from the deployment repository root:
 
 Running the launcher with no arguments also opens the menu. It presents outcome-based options with short parenthetical explanations, prompts for missing values, prints the equivalent `shopstack` command before executing it, and delegates to the existing CLI implementations. Validation, plan/apply, TLS, backup/restore and customisation safeguards remain in those commands. Host prerequisite installation and timer scripts remain host-side commands documented in [Bootstrap](#1-bootstrap), [TLS](TLS.md#renewal-schedule-and-host-reload) and [Scheduled backups](BACKUP.md#scheduled-backups).
 
+Run the menu from a deployment repository, not from the Shopstack framework repository. If the framework repository is detected, the menu warns and refuses to create a new shop there; create a separate deployment directory on the host and launch the menu from that directory instead.
+
 ## 2. New shop runbook
 
 1. Bootstrap the host once as described in [Bootstrap](#1-bootstrap).

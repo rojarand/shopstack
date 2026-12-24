@@ -153,3 +153,30 @@ def test_menu_new_shop_wizard_creates_config_secrets_and_lock(tmp_path: Path) ->
         "apply",
         "verify",
     ]
+
+
+def test_menu_warns_and_blocks_new_shop_in_framework_repository(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('name = "shopstack"\n', encoding="utf-8")
+    (tmp_path / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
+    (tmp_path / "src" / "shopstack").mkdir(parents=True)
+    output: list[str] = []
+    calls: list[list[str]] = []
+    inputs = iter(["1", "9"])
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    rendered = "\n".join(output)
+    assert "looks like the Shopstack framework repository" in rendered
+    assert "Cannot set up a new shop inside the Shopstack framework repository" in rendered
+    assert calls == []

@@ -266,3 +266,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Added `shopstack menu` (also the default when `./bin/shopstack` is invoked without arguments) with an interactive main menu and submenus for new-shop setup, deploy/update, status and health, TLS, backup/restore, customisations, repository root selection and host information. Every action prompts for missing values, prints the equivalent CLI command and delegates to the existing `main` command implementations, preserving plans, confirmations and secret handling. Added menu tests covering exit descriptions, deploy delegation, TLS status delegation and the new-shop wizard including config, secrets file permissions, lock generation and command sequence.
 - **Evidence:** `pytest` (203 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files).
+
+## Framework-repository menu guard
+
+- **Status:** Implemented.
+- **Delivered:** The interactive menu detects the Shopstack framework repository from its `src/shopstack`, `pyproject.toml` and `compose.yaml` markers, warns on startup, and refuses to run the new-shop wizard there with instructions to launch from a separate deployment directory. Updated menu documentation.
+- **Evidence:** `pytest` (204 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files).

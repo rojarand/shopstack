@@ -29,8 +29,28 @@ class MenuApp:
         self._output = output
         self._secret_input = secret_input
 
+    @staticmethod
+    def _looks_like_framework_repo(path: Path) -> bool:
+        return (
+            (path / "src" / "shopstack").is_dir()
+            and (path / "pyproject.toml").is_file()
+            and (path / "compose.yaml").is_file()
+        )
+
+    def _warn_if_framework_repo(self) -> None:
+        if self._looks_like_framework_repo(self.root):
+            self._output(
+                "Warning: the current directory looks like the Shopstack framework repository."
+            )
+            self._output(
+                "For setting up a new shop, create a separate deployment directory on the "
+                "host, cd into it, then run the Shopstack launcher from there "
+                "(for example /path/to/shopstack/bin/shopstack menu)."
+            )
+
     def run(self) -> int:
         """Run the main menu until the operator exits."""
+        self._warn_if_framework_repo()
         try:
             return self._run_loop()
         except (EOFError, KeyboardInterrupt):
@@ -220,9 +240,20 @@ class MenuApp:
         return True
 
     def _setup_new_shop(self) -> int:
+        if self._looks_like_framework_repo(self.root):
+            self._output("Cannot set up a new shop inside the Shopstack framework repository.")
+            self._output(
+                "Create a separate deployment directory on the host, cd into it, then run "
+                "the Shopstack launcher from there (for example "
+                "/path/to/shopstack/bin/shopstack menu)."
+            )
+            return 0
         root = Path(self._ask("Deployment repository root", default=str(self.root))).expanduser()
         if not root.is_absolute():
             root = (Path.cwd() / root).resolve()
+        if self._looks_like_framework_repo(root):
+            self._output("Cannot set up a new shop inside the Shopstack framework repository.")
+            return 0
         self.root = root
         organisation_exists = (root / "organisation.toml").exists()
         project_id = self._ask("Project id")
