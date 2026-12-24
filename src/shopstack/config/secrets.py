@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import stat
+import string
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -203,3 +205,11 @@ def load_secret_file(path: Path, required_names: Iterable[str]) -> SecretFile:
     """Load and validate a project secret file without exposing values."""
     check_secret_file_permissions(path)
     return resolve_secrets(path, required_names, environment={})
+
+
+def generate_secret_value(length: int = 32) -> str:
+    """Return a generated alphanumeric secret value safe for TOML and shell env files."""
+    if length < 8:
+        raise ValueError("secret length must be at least 8")
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))

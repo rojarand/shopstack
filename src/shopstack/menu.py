@@ -15,6 +15,7 @@ from shopstack.config import (
     ResolvedConfiguration,
     configure_backup,
     enable_tls,
+    generate_secret_value,
     load_configuration,
 )
 from shopstack.config.models import IDENTIFIER_PATTERN
@@ -354,6 +355,47 @@ class MenuApp:
             return None
         return loaded[0].config
 
+    @staticmethod
+    def _is_generatable_secret(name: str) -> bool:
+        return name in {
+            "DATABASE_PASSWORD",
+            "ADMIN_PASSWORD",
+            "RESTIC_PASSWORD",
+            "BACKUP_ENCRYPTION_KEY",
+        }
+
+    def _prompt_secret_value(
+        self,
+        name: str,
+        purpose: str,
+        *,
+        current: str = "",
+    ) -> str:
+        if current:
+            return current
+        self._output(f"{name}: {purpose}")
+        if self._is_generatable_secret(name) and self._confirm(
+            f"Generate a safe random value for {name}?",
+            default=True,
+        ):
+            length = 24 if name == "ADMIN_PASSWORD" else 32
+            value = generate_secret_value(length)
+            self._output(
+                f"Generated {name} ({len(value)} characters); it is stored only in secrets.env."
+            )
+            return value
+        if name == "ADMIN_PASSWORD":
+            self._output("  Use 8 to 72 characters; this becomes the PrestaShop admin password.")
+        while True:
+            value = self._secret_input(f"{name}: ")
+            if not value:
+                self._output("A value is required.")
+                continue
+            if name == "ADMIN_PASSWORD" and not (8 <= len(value) <= 72):
+                self._output("ADMIN_PASSWORD must be between 8 and 72 characters for PrestaShop.")
+                continue
+            return value
+
     def _ensure_secrets(self, config: ResolvedConfiguration) -> bool:
         project_dir = self.root / "projects" / config.project_id
         secrets_path = project_dir / "secrets.env"
@@ -373,22 +415,7 @@ class MenuApp:
         )
         lines: list[str] = []
         for secret in config.secrets:
-            self._output(f"{secret.name}: {secret.purpose}")
-            if secret.name == "ADMIN_PASSWORD":
-                self._output(
-                    "  Use 8 to 72 characters; this becomes the PrestaShop admin password."
-                )
-            while True:
-                value = self._secret_input(f"{secret.name}: ")
-                if not value:
-                    self._output("A value is required.")
-                    continue
-                if secret.name == "ADMIN_PASSWORD" and not (8 <= len(value) <= 72):
-                    self._output(
-                        "ADMIN_PASSWORD must be between 8 and 72 characters for PrestaShop."
-                    )
-                    continue
-                break
+            value = self._prompt_secret_value(secret.name, secret.purpose)
             lines.append(f"{secret.name}={value}\n")
         secrets_path.write_text("".join(lines), encoding="utf-8")
         os.chmod(secrets_path, 0o600)
@@ -615,12 +642,10 @@ class MenuApp:
                 current = lines[existing[name]].split("=", 1)[1].strip()
             if current:
                 continue
-            self._output(f"{name}: {purposes.get(name, 'backup secret')}")
-            while True:
-                value = self._secret_input(f"{name}: ")
-                if value:
-                    break
-                self._output("A value is required.")
+            value = self._prompt_secret_value(
+                name,
+                purposes.get(name, "backup secret"),
+            )
             new_line = f"{name}={value}"
             if name in existing:
                 lines[existing[name]] = new_line

@@ -128,18 +128,20 @@ def test_menu_new_shop_wizard_creates_config_secrets_and_lock(tmp_path: Path) ->
             "org",  # organisation id
             "Example Organisation",  # organisation name
             "",  # create secrets.env: yes
+            "",  # generate DATABASE_PASSWORD: yes
+            "",  # generate ADMIN_PASSWORD: yes
             "",  # deploy now: yes
             "",  # apply plan: yes
             "",  # exit menu so host nginx syncs: yes
         ]
     )
-    secrets = iter(["db-secret", "admin-secret"])
+    output: list[str] = []
     app = MenuApp(
         runner,
         root=tmp_path,
         input_func=lambda _prompt: next(input_values),
-        output=lambda _line: None,
-        secret_input=lambda _prompt: next(secrets),
+        output=output.append,
+        secret_input=lambda _prompt: (_ for _ in ()).throw(AssertionError("unexpected prompt")),
     )
 
     assert app.run() == 42
@@ -150,7 +152,11 @@ def test_menu_new_shop_wizard_creates_config_secrets_and_lock(tmp_path: Path) ->
     assert (project_dir / "project.toml").is_file()
     secrets_file = project_dir / "secrets.env"
     assert secrets_file.stat().st_mode & 0o777 == 0o600
-    assert "DATABASE_PASSWORD=db-secret" in secrets_file.read_text(encoding="utf-8")
+    secrets_text = secrets_file.read_text(encoding="utf-8")
+    values = dict(line.split("=", 1) for line in secrets_text.splitlines() if "=" in line)
+    assert len(values["DATABASE_PASSWORD"]) == 32
+    assert len(values["ADMIN_PASSWORD"]) == 24
+    assert "Generated DATABASE_PASSWORD" in "\n".join(output)
     assert (tmp_path / "locks" / "new-shop.lock.json").is_file()
     assert [call[0] for call in calls] == [
         "init",
@@ -275,10 +281,11 @@ def test_menu_secret_prompt_validates_admin_password_length(tmp_path: Path) -> N
     config = load_configuration(tmp_path, project_id="shop")[0].config
     output: list[str] = []
     secrets = iter(["db-password", "short", "long-enough-password"])
+    inputs = iter(["", "n", "n"])
     app = MenuApp(
         lambda _argv: 0,
         root=tmp_path,
-        input_func=lambda _prompt: "",
+        input_func=lambda _prompt: next(inputs),
         output=output.append,
         secret_input=lambda _prompt: next(secrets),
     )

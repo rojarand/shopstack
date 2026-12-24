@@ -225,3 +225,16 @@ def test_secret_file_permission_check_uses_actual_mode(tmp_path: Path) -> None:
     path = tmp_path / "secrets.env"
     _write_secret_file(path, "DATABASE_PASSWORD=value\n")
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+def test_generate_secret_value_is_safe_and_deterministic_length() -> None:
+    from shopstack.config import generate_secret_value
+
+    first = generate_secret_value(32)
+    second = generate_secret_value(32)
+
+    assert len(first) == 32
+    assert len(second) == 32
+    assert first != second
+    assert first.isalnum()
+    assert second.isalnum()

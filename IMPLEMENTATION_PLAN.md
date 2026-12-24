@@ -308,3 +308,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** The host launcher now distinguishes a missing Docker installation from a current shell that cannot access the Docker socket (typically a stale login session after being added to the `docker` group). It reports the re-login or `newgrp docker` action and uses `sudo` for that invocation instead of rerunning the Docker installer every time. Updated bootstrap documentation.
 - **Evidence:** Live launcher check from a shell without active docker group membership printed the permission guidance and completed `./bin/shopstack version` with exit 0; `pytest` (215 passed); `ruff check .`; `ruff format --check .`; `mypy` (104 files); `sh -n bin/shopstack`.
+
+## Menu secret generation
+
+- **Status:** Implemented.
+- **Delivered:** Added `generate_secret_value()` producing alphanumeric secrets safe for TOML and env files. Menu secret prompts now offer to generate safe 32-character values for `DATABASE_PASSWORD`, `RESTIC_PASSWORD` and `BACKUP_ENCRYPTION_KEY`, and 24-character values for `ADMIN_PASSWORD`, while still allowing manual entry and validation. Generated values are stored only in the mode-0600 `secrets.env` and are not printed. Updated documentation and tests.
+- **Evidence:** `pytest` (216 passed); `ruff check .`; `ruff format --check .`; `mypy` (104 files).

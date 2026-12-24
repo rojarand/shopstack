@@ -11,7 +11,12 @@ from shopstack.config.models import (
     Settings,
 )
 from shopstack.config.scaffold import init_project
-from shopstack.config.secrets import SecretFile, load_secret_file, resolve_secrets
+from shopstack.config.secrets import (
+    SecretFile,
+    generate_secret_value,
+    load_secret_file,
+    resolve_secrets,
+)
 
 __all__ = [
     "ConfigurationError",
@@ -25,6 +30,7 @@ __all__ = [
     "Settings",
     "configure_backup",
     "enable_tls",
+    "generate_secret_value",
     "init_project",
     "load_configuration",
     "load_secret_file",
