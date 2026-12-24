@@ -36,6 +36,7 @@ from shopstack.backup import (
     load_manifest,
     serialize_manifest,
 )
+from shopstack.cleanup import CleanupPlan, execute_cleanup, plan_cleanup
 from shopstack.config import (
     ConfigurationError,
     LoadedConfiguration,
@@ -317,6 +318,33 @@ def build_parser() -> argparse.ArgumentParser:
                 "--health-url",
                 help="Application HTTP endpoint to probe as part of verification.",
             )
+
+    destroy_parser = subparsers.add_parser(
+        "destroy",
+        help="Remove a project's deployment resources, ingress route and configuration.",
+    )
+    destroy_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    destroy_parser.add_argument(
+        "--project",
+        dest="project_id",
+        help="Project identifier to remove.",
+    )
+    destroy_parser.add_argument(
+        "--state-dir",
+        type=Path,
+        help="State directory (default: <root>/.shopstack-state).",
+    )
+    destroy_parser.add_argument(
+        "--approve",
+        action="store_true",
+        help="Confirm destructive cleanup without an interactive prompt.",
+    )
 
     build_parser = subparsers.add_parser(
         "build",
@@ -1030,6 +1058,64 @@ def _run_verify(args: argparse.Namespace) -> int:
 
     _print_verify_report(report)
     return 0 if report.healthy else 1
+
+
+def _print_cleanup_plan(plan: CleanupPlan) -> None:
+    print("destroy plan:")
+    print(f"  project: {plan.project}")
+    print(f"  compose project: {plan.compose_project_name}")
+    print(f"  volumes ({len(plan.volumes)}):")
+    for volume in plan.volumes:
+        print(f"    {volume}")
+    print(f"  artifact image: {plan.image or 'none'}")
+    print("  host ingress staged files:")
+    for path in plan.nginx_files:
+        print(f"    {path}")
+    print(f"  deployment state: {plan.state_dir}")
+    print(f"  project configuration: {plan.project_dir}")
+    print(f"  deployment lock: {plan.lock_path}")
+    print("  destructive: yes")
+
+
+def _interactive_destroy_confirm(project_id: str) -> bool:
+    if not sys.stdin.isatty():
+        return False
+    sys.stderr.write(
+        f"This permanently deletes project '{project_id}' resources and configuration.\n"
+        f"Type the project id '{project_id}' to confirm: "
+    )
+    sys.stderr.flush()
+    return sys.stdin.readline().strip() == project_id
+
+
+def _run_destroy(args: argparse.Namespace) -> int:
+    try:
+        loaded = _load_single(args.root, args.project_id)
+        plan = plan_cleanup(args.root, loaded, state_root=_state_dir(args))
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    _print_cleanup_plan(plan)
+    if not args.approve and not _interactive_destroy_confirm(plan.project_id):
+        _print_error(
+            InfrastructureError(
+                "destructive cleanup requires explicit confirmation; "
+                "re-run with --approve after reviewing the plan"
+            )
+        )
+        return 1
+
+    try:
+        removed = execute_cleanup(plan)
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    for item in removed:
+        print(f"removed: {item}")
+    print("destroy complete")
+    return 0
 
 
 def _run_build(args: argparse.Namespace) -> int:
@@ -1821,6 +1907,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_verify(args)
     if args.command == "build":
         return _run_build(args)
+    if args.command == "destroy":
+        return _run_destroy(args)
     if args.command == "workspace":
         return _run_workspace(args)
     if args.command == "changes":

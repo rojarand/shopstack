@@ -25,7 +25,7 @@ def test_menu_exits_and_prints_parenthetical_descriptions(tmp_path: Path) -> Non
     app = MenuApp(
         lambda _argv: 0,
         root=tmp_path,
-        input_func=_scripted(["9"]),
+        input_func=_scripted(["10"]),
         output=output.append,
         secret_input=lambda _prompt: "",
     )
@@ -34,7 +34,7 @@ def test_menu_exits_and_prints_parenthetical_descriptions(tmp_path: Path) -> Non
     rendered = "\n".join(output)
     assert "Shopstack menu" in rendered
     assert "1. Set up a new shop (" in rendered
-    assert "9. Exit (leave the interactive menu)" in rendered
+    assert "10. Exit (leave the interactive menu)" in rendered
 
 
 def test_menu_deploy_flow_delegates_to_existing_commands(tmp_path: Path) -> None:
@@ -89,7 +89,7 @@ def test_menu_deploy_flow_delegates_to_existing_commands(tmp_path: Path) -> None
 def test_menu_tls_status_delegates_to_tls_command(tmp_path: Path) -> None:
     write_config(tmp_path)
     calls: list[list[str]] = []
-    input_values = iter(["4", "3", "9"])
+    input_values = iter(["4", "3", "10"])
 
     def runner(argv: Sequence[str]) -> int:
         calls.append(list(argv))
@@ -168,7 +168,7 @@ def test_menu_warns_and_blocks_new_shop_in_framework_repository(tmp_path: Path) 
     (tmp_path / "src" / "shopstack").mkdir(parents=True)
     output: list[str] = []
     calls: list[list[str]] = []
-    inputs = iter(["1", "9"])
+    inputs = iter(["1", "10"])
 
     def runner(argv: Sequence[str]) -> int:
         calls.append(list(argv))
@@ -198,7 +198,7 @@ def test_menu_rejects_host_path_outside_workspace_root(
     monkeypatch.setenv("SHOPSTACK_HOST_WORKSPACE_ROOT", str(workspace))
     output: list[str] = []
     calls: list[list[str]] = []
-    inputs = iter(["1", "/home/other/shop", "9"])
+    inputs = iter(["1", "/home/other/shop", "10"])
 
     def runner(argv: Sequence[str]) -> int:
         calls.append(list(argv))
@@ -236,7 +236,7 @@ def test_menu_maps_host_path_under_workspace_root(tmp_path: Path) -> None:
             "org",  # organisation id
             "Example Organisation",  # organisation name
             "n",  # do not create secrets.env
-            "9",  # Exit
+            "10",  # Exit
         ]
     )
 
@@ -287,3 +287,35 @@ def test_menu_secret_prompt_validates_admin_password_length(tmp_path: Path) -> N
     assert "ADMIN_PASSWORD must be between 8 and 72 characters" in rendered
     secrets_text = (tmp_path / "projects" / "shop" / "secrets.env").read_text(encoding="utf-8")
     assert "ADMIN_PASSWORD=long-enough-password" in secrets_text
+
+
+def test_menu_cleanup_requires_project_id_and_delegates_destroy(tmp_path: Path) -> None:
+    write_config(tmp_path)
+    calls: list[list[str]] = []
+    output: list[str] = []
+    inputs = iter(
+        [
+            "9",  # Clean up a shop deployment
+            "shop",  # type project id to confirm
+            "y",  # proceed with permanent cleanup
+            "",  # exit menu so host nginx syncs removal
+        ]
+    )
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [["destroy", str(tmp_path), "--project", "shop", "--approve"]]
+    rendered = "\n".join(output)
+    assert "WARNING: destructive cleanup." in rendered
+    assert "Host nginx route removal is staged" in rendered

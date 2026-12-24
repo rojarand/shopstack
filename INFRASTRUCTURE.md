@@ -121,6 +121,21 @@ Discrepancies are reported as drift: `missing`, `unmanaged`, `image-changed`, `c
 
 Use `--health-url URL` to include an application-level HTTP probe; its semantics are documented in [Application health checks](APPLICATION.md#application-health-checks). `verify` reports each service, volume and network, ending in `verification: healthy` (exit 0) or `verification: failed` (exit 1). Verification is read-only and never mutates the deployment.
 
+## Destroying a deployment
+
+`shopstack destroy ROOT --project ID` removes one project's managed deployment resources. It first prints a destroy plan listing the Compose project, volumes, artifact image, host ingress staged files, deployment state, project configuration and lock. The operation requires explicit confirmation: either pass `--approve` after reviewing the plan or type the project id interactively.
+
+Cleanup removes:
+
+- the project's Compose stack, containers, named volumes and network;
+- the project artifact image when it can be removed;
+- the project's staged host nginx config and TLS files, with a pending marker so the host launcher removes the managed `/etc/nginx/conf.d` route and reloads nginx when the command or menu exits;
+- the project deployment state directory;
+- `projects/<project-id>` including its secrets file and lock file `locks/<project-id>.lock.json`;
+- `organisation.toml` when no project directories remain.
+
+The interactive menu exposes the same operation as `Clean up a shop deployment`, requiring the project id to be typed before running `destroy --approve`.
+
 ## Secrets at apply time
 
 The generated Compose file references secrets as `${SECRET_NAME}` placeholders and never contains secret values. At apply time, when a project `secrets.env` file exists, Shopstack passes it to `docker compose --env-file` so the placeholders are interpolated without placing secret values in the command line or logs.

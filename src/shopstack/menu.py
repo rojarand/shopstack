@@ -31,6 +31,7 @@ class MenuApp:
         self._host_workspace_root = os.environ.get("SHOPSTACK_HOST_WORKSPACE_ROOT")
         self._active_config: ResolvedConfiguration | None = None
         self._host_sync_pending = False
+        self._host_sync_kind = "ingress"
         self._exit_requested = False
         self._input = input_func
         self._output = output
@@ -109,6 +110,11 @@ class MenuApp:
                         "Show host prerequisites and version",
                         "show Shopstack version, nginx version summary and project count",
                         self._show_host,
+                    ),
+                    (
+                        "Clean up a shop deployment",
+                        "remove containers, volumes, network, image, nginx route, state and config",
+                        self._cleanup_deployment,
                     ),
                     ("Exit", "leave the interactive menu", lambda: self._exit()),
                 ],
@@ -213,10 +219,14 @@ class MenuApp:
         if code != 0:
             self._output(f"Command failed with exit code {code}.")
             return False
-        if argv and (
+        if argv and argv[0] == "destroy":
+            self._host_sync_kind = "cleanup"
+            self._host_sync_pending = True
+        elif argv and (
             argv[0] == "apply"
             or (argv[0] == "tls" and len(argv) > 1 and argv[1] in {"issue", "renew"})
         ):
+            self._host_sync_kind = "ingress"
             self._host_sync_pending = True
         return True
 
@@ -227,6 +237,25 @@ class MenuApp:
 
     def _finish_host_sync_prompt(self) -> None:
         self._output("")
+        if self._host_sync_kind == "cleanup":
+            self._output("Project deployment resources and configuration have been removed.")
+            self._output(
+                "Host nginx route removal is staged but is not active yet. The host "
+                "launcher removes the managed nginx config and reloads nginx only after "
+                "this menu exits."
+            )
+            if self._confirm(
+                "Exit the menu now so host nginx can remove the route and reload?",
+                default=True,
+            ):
+                self._output("Exiting menu so the host launcher can apply the ingress removal.")
+                self._exit_requested = True
+            else:
+                self._output(
+                    "Reminder: the old host nginx route remains until you exit the menu "
+                    "(option 10)."
+                )
+            return
         self._output("Host nginx configuration has been staged but is not active yet.")
         config = self._active_config
         if config is not None:
@@ -253,7 +282,7 @@ class MenuApp:
             self._output("Exiting menu so the host launcher can apply the ingress changes.")
             self._exit_requested = True
         self._output(
-            "Reminder: host nginx will not be reloaded until you exit the menu (option 9)."
+            "Reminder: host nginx will not be reloaded until you exit the menu (option 10)."
         )
 
     def _load_projects(self) -> tuple[ResolvedConfiguration, ...]:
@@ -884,6 +913,36 @@ class MenuApp:
             return 0
         self.root = path
         self._output(f"Deployment repository root set to {self.root}.")
+        return 0
+
+    def _cleanup_deployment(self) -> int:
+        config = self._select_project()
+        if config is None:
+            return 0
+        self._output("")
+        self._output("WARNING: destructive cleanup.")
+        self._output(
+            f"This will permanently remove containers, volumes, network, artifact image, "
+            f"host nginx route, deployment state and project configuration for "
+            f"{config.organisation_id}/{config.project_id}."
+        )
+        typed = self._ask(f"Type the project id '{config.project_id}' to confirm full cleanup")
+        if typed != config.project_id:
+            self._output("Cleanup cancelled.")
+            return 0
+        if not self._confirm("Proceed with permanent cleanup?", default=False):
+            self._output("Cleanup cancelled.")
+            return 0
+        self._active_config = None
+        self._run(
+            [
+                "destroy",
+                str(self.root),
+                "--project",
+                config.project_id,
+                "--approve",
+            ]
+        )
         return 0
 
     def _show_host(self) -> int:

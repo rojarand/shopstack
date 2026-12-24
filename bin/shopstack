@@ -172,7 +172,7 @@ run_cli() {
 needs_nginx_sync() {
     desired="$WORKSPACE_ROOT/.shopstack-state/host-nginx"
     [ -d "$desired" ] || return 1
-    if [ ! -f "$desired/.synced" ]; then
+    if [ ! -f "$desired/.synced" ] || [ -f "$desired/.pending" ]; then
         return 0
     fi
     for file in "$desired"/conf.d/*.conf "$desired"/tls/*; do

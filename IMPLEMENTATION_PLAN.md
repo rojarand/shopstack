@@ -290,3 +290,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** New-shop and deploy/update wizards now announce each numbered step with a short explanation of what it does and what to expect before running the existing command. Secret prompts show each secret purpose and the PrestaShop admin password length requirement. Post-apply ingress, DNS, firewall, first-install timing and menu-exit instructions remain part of the guidance.
 - **Evidence:** `pytest` (209 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files).
+
+## Deployment cleanup
+
+- **Status:** Implemented.
+- **Delivered:** Added `shopstack destroy` with a printed destroy plan, explicit `--approve` or typed project-id confirmation, removal of Compose containers/volumes/network, project artifact image, deployment state, project configuration and lock, and removal of `organisation.toml` when no projects remain. Host ingress removal is staged with a pending marker; the launcher detects the marker, and `sync-nginx.sh` removes managed host config, reloads nginx and clears the marker. Added the `Clean up a shop deployment` menu option with typed project-id confirmation and an exit prompt for host nginx removal, plus tests and documentation.
+- **Evidence:** `pytest` (212 passed); `ruff check .`; `ruff format --check .`; `mypy` (103 files); `sh -n bin/shopstack scripts/sync-nginx.sh`.

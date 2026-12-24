@@ -153,5 +153,6 @@ if [ "$changed" -eq 1 ]; then
     fi
 fi
 
+rm -f "$DESIRED/.pending"
 touch "$SYNC_MARKER"
 exit 0
