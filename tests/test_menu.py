@@ -386,3 +386,25 @@ def test_menu_resumes_guided_setup_after_host_sync(tmp_path: Path) -> None:
     assert "Guided setup complete for org/shop." in rendered
     assert "TLS: enabled; Backup: configured" in rendered
     assert not (wizard_dir / "wizard.json").exists()
+
+
+def test_menu_explains_backup_secret_locations_and_sftp_instructions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SHOPSTACK_HOST_FRAMEWORK_ROOT", "/opt/shopstack")
+    output: list[str] = []
+    app = MenuApp(
+        lambda _argv: 0,
+        root=tmp_path,
+        input_func=lambda _prompt: "",
+        output=output.append,
+        secret_input=lambda _prompt: "value",
+    )
+
+    app._prompt_secret_value("BACKUP_SFTP_PRIVATE_KEY", "SSH private key")
+    rendered = "\n".join(output)
+    assert "not a path" in rendered
+    assert "automatic SFTP SSH key loading is not wired yet" in rendered
+    assert "/opt/shopstack/BACKUP.md" in rendered
+    assert "SFTP SSH key" in rendered

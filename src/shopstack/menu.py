@@ -365,6 +365,31 @@ class MenuApp:
             "BACKUP_ENCRYPTION_KEY",
         }
 
+    def _doc_path(self, filename: str) -> str:
+        framework = os.environ.get("SHOPSTACK_HOST_FRAMEWORK_ROOT")
+        if framework:
+            return str(Path(framework) / filename)
+        return filename
+
+    def _print_secret_guidance(self, name: str) -> None:
+        if name == "BACKUP_SFTP_PRIVATE_KEY":
+            self._output(
+                "  This is the SSH private key content (for example "
+                "~/.ssh/shopstack_backup_ed25519), not a path and not the public .pub key."
+            )
+            self._output(
+                "  Current limitation: automatic SFTP SSH key loading is not wired yet; "
+                "do not enter a path or placeholder here yet."
+            )
+            self._output(
+                f"  Instructions: see {self._doc_path('BACKUP.md')} section "
+                "'Backup secrets -> SFTP SSH key'."
+            )
+        elif name in {"RESTIC_PASSWORD", "BACKUP_ENCRYPTION_KEY", "GOOGLE_DRIVE_CREDENTIALS"}:
+            self._output(
+                f"  Instructions: see {self._doc_path('BACKUP.md')} section 'Backup secrets'."
+            )
+
     def _prompt_secret_value(
         self,
         name: str,
@@ -375,6 +400,7 @@ class MenuApp:
         if current:
             return current
         self._output(f"{name}: {purpose}")
+        self._print_secret_guidance(name)
         if self._is_generatable_secret(name) and self._confirm(
             f"Generate a safe random value for {name}?",
             default=True,

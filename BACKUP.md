@@ -46,10 +46,52 @@ For project backups, the Restic password is read from the declared project secre
 ## Backup secrets
 
 - `RESTIC_PASSWORD` or `BACKUP_ENCRYPTION_KEY` - password that encrypts the Restic repository. Keep it safe; it is required to restore backups. The menu can generate a safe value for this.
-- `BACKUP_SFTP_PRIVATE_KEY` - SSH private key used to authenticate the configured SFTP `user` to the backup server for an `sftp` destination. It is not the Restic repository encryption password. Use the private key corresponding to the remote SSH user and ensure SSH host-key handling is configured for the runtime.
+- `BACKUP_SFTP_PRIVATE_KEY` - SSH private key material used to authenticate the configured SFTP `user` to the backup server for an `sftp` destination. It is not the Restic repository encryption password. This is the content of the private key file, not a filesystem path. The menu points to the section below and explains the current limitation.
 - `GOOGLE_DRIVE_CREDENTIALS` - rclone credentials/configuration used to access the configured Google Drive remote for a `google-drive` destination.
 
-The menu displays these explanations when prompting for secret values. Non-password credentials are not auto-generated.
+The menu displays these explanations and the documentation location when prompting for secret values. Non-password credentials are not auto-generated.
+
+### SFTP SSH key
+
+Create a dedicated key pair on the host. The host file `~/.ssh/shopstack_backup_ed25519` is the private key; the matching `.pub` file is the public key:
+
+```sh
+ssh-keygen -t ed25519 -a 100 \
+  -f ~/.ssh/shopstack_backup_ed25519 \
+  -C "shopstack-backup" \
+  -N ""
+chmod 600 ~/.ssh/shopstack_backup_ed25519
+```
+
+`BACKUP_SFTP_PRIVATE_KEY` means the contents of the private key file `~/.ssh/shopstack_backup_ed25519`, not its path and not the `.pub` public key. Keep the private key off Git and only copy the public key to the backup server.
+
+Install the public key on the backup server:
+
+- Prefer the backup provider's control panel: paste the contents of `~/.ssh/shopstack_backup_ed25519.pub` under the backup user's SSH keys.
+- `ssh-copy-id` requires a shell login. If the server returns `This service allows sftp connections only.`, `ssh-copy-id` cannot be used. Use the provider panel, or upload the public key over SFTP if the account allows writing `.ssh/authorized_keys` in its home/chroot:
+
+  ```sh
+  sftp backup@backup.example.com
+  ```
+
+  ```text
+  mkdir .ssh
+  put /home/zebul/.ssh/shopstack_backup_ed25519.pub .ssh/authorized_keys
+  chmod 700 .ssh
+  chmod 600 .ssh/authorized_keys
+  quit
+  ```
+
+  Chrooted SFTP accounts may not read `.ssh/authorized_keys` from the upload location; if so, use the provider panel or ask the server administrator.
+- Verify that the public key works for SFTP after installation:
+
+  ```sh
+  sftp -i ~/.ssh/shopstack_backup_ed25519 backup@backup.example.com
+  ```
+
+Ensure the configured SFTP `path` exists and is writable by the backup user.
+
+**Current wiring limitation:** Shopstack validates and documents `BACKUP_SFTP_PRIVATE_KEY`, but the Restic SFTP runtime does not yet inject that key as an SSH identity, and `secrets.env` is currently line-based so it cannot hold a multiline PEM/OpenSSH private key directly. Provide neither the path nor a fabricated key value until key-file support is wired; do not rely on SFTP backups end to end yet.
 
 ## Scheduled backups
 

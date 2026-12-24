@@ -112,6 +112,8 @@ Optional services and TLS are disabled unless enabled by configuration. Enabling
 
 ## Secrets
 
+Backup-specific secrets and SFTP key setup instructions are documented in [Backup secrets](BACKUP.md#backup-secrets).
+
 Secret names, purposes and templates are version-controlled. Secret values are not.
 
 - Copy `secrets.env.example` to `secrets.env` in the project directory.

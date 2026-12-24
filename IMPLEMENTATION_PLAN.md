@@ -320,3 +320,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Added shared secret purpose descriptions and used them in generated secret declarations and menu prompts, including a clear explanation that `BACKUP_SFTP_PRIVATE_KEY` is the SSH private key for the SFTP backup user and not the Restic repository encryption password. Added explanatory comments to scaffold and example `secrets.env.example` files and documented backup secrets in `BACKUP.md`.
 - **Evidence:** `pytest` (217 passed); `ruff check .`; `ruff format --check .`; `mypy`.
+
+## Backup secret menu guidance
+
+- **Status:** Implemented.
+- **Delivered:** Expanded `BACKUP.md` with SFTP SSH key creation, public-key installation, SFTP-only server handling for `ssh-copy-id`, verification, private-key content versus path semantics and the current wiring limitation. Linked it from `CONFIGURATION.md`. Menu secret prompts now print the relevant `BACKUP.md` documentation path and explain `BACKUP_SFTP_PRIVATE_KEY` as private-key content rather than a path.
+- **Evidence:** `pytest` (218 passed); `ruff check .`; `ruff format --check .`; `mypy`.
