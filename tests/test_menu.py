@@ -50,6 +50,7 @@ def test_menu_deploy_flow_delegates_to_existing_commands(tmp_path: Path) -> None
     )
     write_lock(lock, tmp_path / "locks" / "shop.lock.json")
     calls: list[list[str]] = []
+    output: list[str] = []
 
     def runner(argv: Sequence[str]) -> int:
         calls.append(list(argv))
@@ -68,11 +69,15 @@ def test_menu_deploy_flow_delegates_to_existing_commands(tmp_path: Path) -> None
         runner,
         root=tmp_path,
         input_func=lambda _prompt: next(input_values),
-        output=lambda _line: None,
+        output=output.append,
         secret_input=lambda _prompt: "",
     )
 
     assert app.run() == 0
+    rendered = "\n".join(output)
+    assert "Step 1/6: Validate project configuration" in rendered
+    assert "Step 6/6: Verify the deployment" in rendered
+    assert "Host nginx configuration has been staged but is not active yet." in rendered
     assert calls[0] == ["validate", str(tmp_path), "--project", "shop"]
     assert calls[1][:4] == ["resolve", str(tmp_path), "--project", "shop"]
     assert calls[2][:4] == ["build", str(tmp_path), "--project", "shop"]

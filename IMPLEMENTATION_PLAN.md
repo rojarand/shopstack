@@ -284,3 +284,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** After a successful apply or TLS issue/renew, the menu now explains that host nginx configuration is staged but not active, prints expected shop URLs, DNS/firewall checks, first-install timing guidance, and offers to exit the menu so the host launcher can synchronize and reload nginx. Added `ADMIN_PASSWORD` length validation (8 to 72 characters) in the menu secret prompt and in the PrestaShop container entrypoint with a clear error message. Fixed duplicate mounted-workspace environment forwarding in the launcher.
 - **Evidence:** `pytest` (209 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files); `sh -n bin/shopstack`.
+
+## Menu step-by-step guidance
+
+- **Status:** Implemented.
+- **Delivered:** New-shop and deploy/update wizards now announce each numbered step with a short explanation of what it does and what to expect before running the existing command. Secret prompts show each secret purpose and the PrestaShop admin password length requirement. Post-apply ingress, DNS, firewall, first-install timing and menu-exit instructions remain part of the guidance.
+- **Evidence:** `pytest` (209 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files).

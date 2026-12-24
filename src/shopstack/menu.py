@@ -220,6 +220,11 @@ class MenuApp:
             self._host_sync_pending = True
         return True
 
+    def _step(self, index: int, total: int, title: str, detail: str) -> None:
+        self._output("")
+        self._output(f"Step {index}/{total}: {title}")
+        self._output(f"  {detail}")
+
     def _finish_host_sync_prompt(self) -> None:
         self._output("")
         self._output("Host nginx configuration has been staged but is not active yet.")
@@ -315,8 +320,17 @@ class MenuApp:
                 "Deploy or update a shop."
             )
             return False
+        self._output(
+            f"Secret values are written only to {secrets_path} with mode 0600 and are "
+            "never committed to Git."
+        )
         lines: list[str] = []
         for secret in config.secrets:
+            self._output(f"{secret.name}: {secret.purpose}")
+            if secret.name == "ADMIN_PASSWORD":
+                self._output(
+                    "  Use 8 to 72 characters; this becomes the PrestaShop admin password."
+                )
             while True:
                 value = self._secret_input(f"{secret.name}: ")
                 if not value:
@@ -343,6 +357,13 @@ class MenuApp:
                 "/path/to/shopstack/bin/shopstack menu)."
             )
             return 0
+        self._step(
+            1,
+            7,
+            "Choose the deployment repository and create configuration",
+            "Shopstack writes organisation.toml, projects/<id>/project.toml and a "
+            "secrets template in this directory.",
+        )
         if self._host_workspace_root:
             self._output(
                 f"Current host workspace directory: {self._host_workspace_root} "
@@ -388,8 +409,20 @@ class MenuApp:
         if config is None:
             return 0
         self._active_config = config
+        self._step(
+            2,
+            7,
+            "Provide project secrets",
+            "Secrets are entered without echoing and stored only in the local secrets file.",
+        )
         if not self._ensure_secrets(config):
             return 0
+        self._step(
+            3,
+            7,
+            "Validate configuration and secrets",
+            "Checks schema, identifiers, domains, duplicate domains and secret file permissions.",
+        )
         if not self._run(
             [
                 "validate",
@@ -401,6 +434,13 @@ class MenuApp:
         ):
             return 0
 
+        self._step(
+            4,
+            7,
+            "Resolve the deployment lock",
+            "Selects compatible PrestaShop, PHP and database versions and records the "
+            "installed host nginx version.",
+        )
         lock_path = root / "locks" / f"{project_id}.lock.json"
         if not self._run(
             [
@@ -413,6 +453,13 @@ class MenuApp:
             ]
         ):
             return 0
+        self._step(
+            5,
+            7,
+            "Build the immutable application artifact",
+            "Downloads and checksum-verifies PrestaShop, then builds the application "
+            "image. This can take a few minutes.",
+        )
         if not self._run(
             [
                 "build",
@@ -425,6 +472,13 @@ class MenuApp:
         ):
             return 0
         if self._confirm("Deploy the new shop now?", default=True):
+            self._step(
+                6,
+                7,
+                "Plan and apply the deployment",
+                "Shows the required Docker Compose changes, applies them after confirmation, "
+                "and starts the database and application containers.",
+            )
             if not self._run(
                 [
                     "plan",
@@ -446,6 +500,13 @@ class MenuApp:
                     str(lock_path),
                 ]
             ):
+                self._step(
+                    7,
+                    7,
+                    "Verify the deployment",
+                    "Checks containers, configuration digests, named volumes and networks. "
+                    "The first application start runs the PrestaShop installer.",
+                )
                 self._run(["verify", str(root), "--project", project_id])
         return 0
 
@@ -453,6 +514,12 @@ class MenuApp:
         config = self._select_project()
         if config is None:
             return 0
+        self._step(
+            1,
+            6,
+            "Validate project configuration",
+            "Checks the selected project's schema, domains and secret file.",
+        )
         validate_argv = ["validate", str(self.root), "--project", config.project_id]
         secrets_path = self.root / "projects" / config.project_id / "secrets.env"
         if secrets_path.exists():
@@ -461,6 +528,12 @@ class MenuApp:
             return 0
         lock_path = self._lock_path(config)
         if self._confirm("Resolve or update the deployment lock?", default=True):
+            self._step(
+                2,
+                6,
+                "Resolve the deployment lock",
+                "Selects compatible versions and records the installed host nginx version.",
+            )
             resolve_argv = [
                 "resolve",
                 str(self.root),
@@ -476,6 +549,12 @@ class MenuApp:
         if not lock_path.is_file():
             self._output(f"Lock file is missing: {lock_path}")
             return 0
+        self._step(
+            3,
+            6,
+            "Build the immutable application artifact",
+            "Downloads and checksum-verifies PrestaShop and builds the application image.",
+        )
         if not self._run(
             [
                 "build",
@@ -487,6 +566,13 @@ class MenuApp:
             ]
         ):
             return 0
+        self._step(
+            4,
+            6,
+            "Generate and review the deployment plan",
+            "Compares desired and observed services and reports create, update, replace, "
+            "delete, no-op or unknown actions.",
+        )
         if not self._run(
             [
                 "plan",
@@ -498,17 +584,31 @@ class MenuApp:
             ]
         ):
             return 0
-        if self._confirm("Apply this plan?", default=True) and self._run(
-            [
-                "apply",
-                str(self.root),
-                "--project",
-                config.project_id,
-                "--lock",
-                str(lock_path),
-            ]
-        ):
-            self._run(["verify", str(self.root), "--project", config.project_id])
+        if self._confirm("Apply this plan?", default=True):
+            self._step(
+                5,
+                6,
+                "Apply the deployment plan",
+                "Runs the required Docker Compose changes. Destructive changes still require "
+                "confirmation.",
+            )
+            if self._run(
+                [
+                    "apply",
+                    str(self.root),
+                    "--project",
+                    config.project_id,
+                    "--lock",
+                    str(lock_path),
+                ]
+            ):
+                self._step(
+                    6,
+                    6,
+                    "Verify the deployment",
+                    "Checks containers, configuration, volumes and networks.",
+                )
+                self._run(["verify", str(self.root), "--project", config.project_id])
         return 0
 
     def _check_status(self) -> int:
