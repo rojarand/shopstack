@@ -16,6 +16,7 @@ from shopstack.config.secrets import (
     generate_secret_value,
     load_secret_file,
     resolve_secrets,
+    secret_purpose,
 )
 
 __all__ = [
@@ -35,4 +36,5 @@ __all__ = [
     "load_configuration",
     "load_secret_file",
     "resolve_secrets",
+    "secret_purpose",
 ]

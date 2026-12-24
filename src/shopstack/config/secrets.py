@@ -19,6 +19,29 @@ from shopstack.config.models import SECRET_NAME_PATTERN
 
 SECRET_FILE_NAME = "secrets.env"
 
+SECRET_PURPOSES: dict[str, str] = {
+    "DATABASE_PASSWORD": "Password for the application database user",
+    "ADMIN_PASSWORD": "Initial PrestaShop administrator password; use 8 to 72 characters",
+    "RESTIC_PASSWORD": (
+        "Encryption password for Restic backup repositories; keep it to restore backups"
+    ),
+    "BACKUP_ENCRYPTION_KEY": (
+        "Encryption key for Restic backup repositories; keep it to restore backups"
+    ),
+    "BACKUP_SFTP_PRIVATE_KEY": (
+        "SSH private key for authenticating the SFTP user to the backup server "
+        "(not the Restic repository encryption password)"
+    ),
+    "GOOGLE_DRIVE_CREDENTIALS": (
+        "rclone credentials/configuration used to access the Google Drive backup remote"
+    ),
+}
+
+
+def secret_purpose(name: str) -> str:
+    """Return a human-readable purpose for a known secret name."""
+    return SECRET_PURPOSES.get(name, f"Secret value for {name}")
+
 
 class SecretFile:
     """Loaded secret values with a representation that never exposes values."""

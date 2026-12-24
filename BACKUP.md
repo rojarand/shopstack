@@ -43,6 +43,14 @@ The collected database dump and application archives are staged under the projec
 
 For project backups, the Restic password is read from the declared project secret `RESTIC_PASSWORD`, falling back to `BACKUP_ENCRYPTION_KEY` when present in the project secret file, and otherwise from the `RESTIC_PASSWORD` environment variable. The repository is encrypted with this password.
 
+## Backup secrets
+
+- `RESTIC_PASSWORD` or `BACKUP_ENCRYPTION_KEY` - password that encrypts the Restic repository. Keep it safe; it is required to restore backups. The menu can generate a safe value for this.
+- `BACKUP_SFTP_PRIVATE_KEY` - SSH private key used to authenticate the configured SFTP `user` to the backup server for an `sftp` destination. It is not the Restic repository encryption password. Use the private key corresponding to the remote SSH user and ensure SSH host-key handling is configured for the runtime.
+- `GOOGLE_DRIVE_CREDENTIALS` - rclone credentials/configuration used to access the configured Google Drive remote for a `google-drive` destination.
+
+The menu displays these explanations when prompting for secret values. Non-password credentials are not auto-generated.
+
 ## Scheduled backups
 
 `shopstack backup run-scheduled` is the non-interactive scheduled entry point. It loads all projects under the configuration root, evaluates each enabled project's cron `schedule` in its configured `timezone` (or host local time when omitted), and creates backups to every configured destination for projects whose schedule is due. Each project's lock is expected at `locks/<project-id>.lock.json`.

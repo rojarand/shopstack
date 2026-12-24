@@ -180,7 +180,9 @@ def init_project(
         example_path = project_dir / "secrets.env.example"
         example_path.write_text(
             "# Copy to secrets.env, fill in values and run: chmod 600 secrets.env\n"
+            "# Password for the application database user.\n"
             "DATABASE_PASSWORD=\n"
+            "# PrestaShop administrator password; use 8 to 72 characters.\n"
             "ADMIN_PASSWORD=\n",
             encoding="utf-8",
         )

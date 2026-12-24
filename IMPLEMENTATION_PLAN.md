@@ -314,3 +314,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Added `generate_secret_value()` producing alphanumeric secrets safe for TOML and env files. Menu secret prompts now offer to generate safe 32-character values for `DATABASE_PASSWORD`, `RESTIC_PASSWORD` and `BACKUP_ENCRYPTION_KEY`, and 24-character values for `ADMIN_PASSWORD`, while still allowing manual entry and validation. Generated values are stored only in the mode-0600 `secrets.env` and are not printed. Updated documentation and tests.
 - **Evidence:** `pytest` (216 passed); `ruff check .`; `ruff format --check .`; `mypy` (104 files).
+
+## Secret purpose explanations
+
+- **Status:** Implemented.
+- **Delivered:** Added shared secret purpose descriptions and used them in generated secret declarations and menu prompts, including a clear explanation that `BACKUP_SFTP_PRIVATE_KEY` is the SSH private key for the SFTP backup user and not the Restic repository encryption password. Added explanatory comments to scaffold and example `secrets.env.example` files and documented backup secrets in `BACKUP.md`.
+- **Evidence:** `pytest` (217 passed); `ruff check .`; `ruff format --check .`; `mypy`.

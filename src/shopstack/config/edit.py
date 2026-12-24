@@ -8,6 +8,7 @@ from pathlib import Path
 
 from shopstack.config.errors import ConfigurationError, Diagnostic
 from shopstack.config.loader import load_configuration
+from shopstack.config.secrets import secret_purpose
 
 
 def _toml_string(value: str) -> str:
@@ -133,15 +134,9 @@ def configure_backup(
         {"[settings.backup]", "[[settings.backup.destinations]]"},
     )
     _ = lines
-    purpose_map = {
-        "RESTIC_PASSWORD": "Encryption password for Restic backup repositories",
-        "BACKUP_ENCRYPTION_KEY": "Encryption key for Restic backup repositories",
-        "GOOGLE_DRIVE_CREDENTIALS": "rclone credentials for the Google Drive destination",
-        "BACKUP_SFTP_PRIVATE_KEY": "SSH private key for the remote SFTP backup destination",
-    }
     lines = _ensure_secret_blocks(
         lines,
-        [(name, purpose_map.get(name, f"Backup secret {name}")) for name in required_secrets],
+        [(name, secret_purpose(name)) for name in required_secrets],
     )
     lines = _replace_or_append_section(
         lines,

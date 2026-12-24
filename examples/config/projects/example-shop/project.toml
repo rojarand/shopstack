@@ -14,15 +14,15 @@ purpose = "Initial PrestaShop administrator password"
 
 [[secrets]]
 name = "BACKUP_ENCRYPTION_KEY"
-purpose = "Encryption key for backup repositories"
+purpose = "Encryption key for Restic backup repositories; keep it to restore backups"
 
 [[secrets]]
 name = "GOOGLE_DRIVE_CREDENTIALS"
-purpose = "rclone credentials for the Google Drive backup destination"
+purpose = "rclone credentials/configuration used to access the Google Drive backup remote"
 
 [[secrets]]
 name = "BACKUP_SFTP_PRIVATE_KEY"
-purpose = "SSH private key for the remote SFTP backup destination"
+purpose = "SSH private key for authenticating the SFTP user to the backup server (not the Restic repository encryption password)"
 
 [settings.application]
 type = "prestashop"

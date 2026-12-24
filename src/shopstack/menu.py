@@ -17,6 +17,7 @@ from shopstack.config import (
     enable_tls,
     generate_secret_value,
     load_configuration,
+    secret_purpose,
 )
 from shopstack.config.models import IDENTIFIER_PATTERN
 
@@ -644,7 +645,7 @@ class MenuApp:
                 continue
             value = self._prompt_secret_value(
                 name,
-                purposes.get(name, "backup secret"),
+                purposes.get(name, secret_purpose(name)),
             )
             new_line = f"{name}={value}"
             if name in existing:

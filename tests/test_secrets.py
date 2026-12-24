@@ -238,3 +238,11 @@ def test_generate_secret_value_is_safe_and_deterministic_length() -> None:
     assert first != second
     assert first.isalnum()
     assert second.isalnum()
+
+
+def test_secret_purpose_explains_sftp_private_key() -> None:
+    from shopstack.config import secret_purpose
+
+    description = secret_purpose("BACKUP_SFTP_PRIVATE_KEY")
+    assert "SSH private key" in description
+    assert "not the Restic repository encryption password" in description
