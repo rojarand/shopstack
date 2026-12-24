@@ -73,11 +73,18 @@ arch = "arm64" if machine == "aarch64" else "amd64"
 restic_version = os.environ["RESTIC_VERSION"]
 rclone_version = os.environ["RCLONE_VERSION"]
 
+
+def download(url, destination):
+    request = urllib.request.Request(url, headers={"User-Agent": "shopstack-build/0.1"})
+    with urllib.request.urlopen(request) as response, open(destination, "wb") as out:
+        shutil.copyfileobj(response, out)
+
+
 restic_url = (
     f"https://github.com/restic/restic/releases/download/"
     f"v{restic_version}/restic_{restic_version}_linux_{arch}.bz2"
 )
-urllib.request.urlretrieve(restic_url, "/tmp/restic.bz2")
+download(restic_url, "/tmp/restic.bz2")
 with bz2.open("/tmp/restic.bz2") as src, open("/tmp/restic", "wb") as dst:
     shutil.copyfileobj(src, dst)
 os.chmod("/tmp/restic", 0o755)
@@ -87,7 +94,7 @@ rclone_url = (
     f"https://downloads.rclone.org/v{rclone_version}/"
     f"rclone-v{rclone_version}-linux-{arch}.zip"
 )
-urllib.request.urlretrieve(rclone_url, "/tmp/rclone.zip")
+download(rclone_url, "/tmp/rclone.zip")
 with zipfile.ZipFile("/tmp/rclone.zip") as archive:
     for name in archive.namelist():
         if name.endswith("/rclone"):
