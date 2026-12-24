@@ -21,7 +21,7 @@ Every topic has exactly one canonical document. Other documents link to it inste
 | Customisations | `CUSTOMISATION.md` | Workspace, change detection, capture, exclusions, patch metadata and reconciliation. |
 | TLS | `TLS.md` | Certificate lifecycle, challenge types and paths, certificate command reference and renewal schedule installation. |
 | Backup and restore | `BACKUP.md` | Backup destinations, backup set and live data collection, scheduled backups, backup/restore command reference and restore behaviour. |
-| Operations | `OPERATIONS.md` | Host bootstrap procedure and new-shop runbook, plus operator checklists that are not subsystem reference material. |
+| Operations | `OPERATIONS.md` | Host bootstrap procedure, interactive menu usage and new-shop runbook, plus operator checklists that are not subsystem reference material. |
 | Release policy | `RELEASE.md` | Versioning policy, schema compatibility, supported environment and release process. |
 | Development workflow | `CONTRIBUTING.md` | Host prerequisites pointer, repository layout, dependency policy, development commands and quality gates. |
 | Decisions | `DECISIONS.md` | Architecture decision records and rationale. Historical decisions may mention superseded details without becoming current guidance. |

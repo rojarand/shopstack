@@ -1,0 +1,686 @@
+"""Interactive menu layered over the existing Shopstack CLI commands."""
+
+from __future__ import annotations
+
+import getpass
+import os
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from shopstack.backup import destination_repository_url
+from shopstack.config import ConfigurationError, ResolvedConfiguration, load_configuration
+
+
+class MenuApp:
+    """Interactive menu that delegates every action to the existing CLI."""
+
+    def __init__(
+        self,
+        runner: Callable[[Sequence[str]], int],
+        *,
+        root: Path,
+        input_func: Callable[[str], str] = input,
+        output: Callable[[str], None] = print,
+        secret_input: Callable[[str], str] = getpass.getpass,
+    ) -> None:
+        self._runner = runner
+        self.root = Path(root)
+        self._input = input_func
+        self._output = output
+        self._secret_input = secret_input
+
+    def run(self) -> int:
+        """Run the main menu until the operator exits."""
+        try:
+            return self._run_loop()
+        except (EOFError, KeyboardInterrupt):
+            self._output("")
+            self._output("Cancelled.")
+            return 0
+
+    def _run_loop(self) -> int:
+        while True:
+            choice = self._choose(
+                "Shopstack menu",
+                [
+                    (
+                        "Set up a new shop",
+                        "initialise configuration, secrets, validate, resolve, build and deploy",
+                        self._setup_new_shop,
+                    ),
+                    (
+                        "Deploy or update a shop",
+                        "validate, resolve, build, plan, apply and verify an existing project",
+                        self._deploy_shop,
+                    ),
+                    (
+                        "Check shop status and health",
+                        "show drift, service status, volumes, networks and optional HTTP health",
+                        self._check_status,
+                    ),
+                    (
+                        "Manage TLS certificates",
+                        "issue, renew, show status or renew all TLS-enabled projects",
+                        self._tls_menu,
+                    ),
+                    (
+                        "Back up or restore a shop",
+                        "create backup, list snapshots, verify, restore or run due schedules",
+                        self._backup_menu,
+                    ),
+                    (
+                        "Work on customisations",
+                        "create workspace, detect changes, capture changes or reconcile patches",
+                        self._customisation_menu,
+                    ),
+                    (
+                        "Change deployment repository root",
+                        "show or switch the directory containing organisation.toml and projects/",
+                        self._change_root,
+                    ),
+                    (
+                        "Show host prerequisites and version",
+                        "show Shopstack version, nginx version summary and project count",
+                        self._show_host,
+                    ),
+                    ("Exit", "leave the interactive menu", lambda: self._exit()),
+                ],
+            )
+            if choice is None:
+                return 0
+
+    def _exit(self) -> None:
+        return None
+
+    def _ask(self, label: str, *, default: str | None = None, required: bool = True) -> str:
+        suffix = f" [{default}]" if default is not None else ""
+        while True:
+            answer = self._input(f"{label}{suffix}: ").strip()
+            if not answer and default is not None:
+                answer = default
+            if answer or not required:
+                return answer
+            self._output("A value is required.")
+
+    def _confirm(self, label: str, *, default: bool = False) -> bool:
+        suffix = "[Y/n]" if default else "[y/N]"
+        while True:
+            answer = self._input(f"{label} {suffix}: ").strip().lower()
+            if not answer:
+                return default
+            if answer in {"y", "yes"}:
+                return True
+            if answer in {"n", "no"}:
+                return False
+            self._output("Please answer yes or no.")
+
+    def _choose(
+        self,
+        title: str,
+        options: list[tuple[str, str, Callable[[], object]]],
+    ) -> object | None:
+        self._output("")
+        self._output(title)
+        for index, (label, description, _handler) in enumerate(options, start=1):
+            self._output(f"  {index}. {label} ({description})")
+        while True:
+            raw = self._ask("Choose an option")
+            try:
+                selected = int(raw)
+            except ValueError:
+                self._output("Enter a number from the list.")
+                continue
+            if 1 <= selected <= len(options):
+                _label, _description, handler = options[selected - 1]
+                return handler()
+            self._output("Enter a number from the list.")
+
+    def _run(self, argv: Sequence[str]) -> bool:
+        self._output("")
+        self._output(f"$ shopstack {' '.join(argv)}")
+        code = self._runner(argv)
+        if code != 0:
+            self._output(f"Command failed with exit code {code}.")
+            return False
+        return True
+
+    def _load_projects(self) -> tuple[ResolvedConfiguration, ...]:
+        try:
+            loaded = load_configuration(self.root)
+        except ConfigurationError as exc:
+            self._output(f"error: {exc}")
+            return ()
+        return tuple(item.config for item in loaded)
+
+    def _select_project(self) -> ResolvedConfiguration | None:
+        projects = self._load_projects()
+        if not projects:
+            self._output(f"No projects found under {self.root}.")
+            return None
+        if len(projects) == 1:
+            config = projects[0]
+            self._output(f"Using project {config.organisation_id}/{config.project_id}.")
+            return config
+        self._output("Projects:")
+        for index, config in enumerate(projects, start=1):
+            self._output(
+                f"  {index}. {config.organisation_id}/{config.project_id} "
+                f"({config.project_name}; {', '.join(config.domains)})"
+            )
+        while True:
+            raw = self._ask("Select project number or id")
+            for index, config in enumerate(projects, start=1):
+                if raw == str(index) or raw == config.project_id:
+                    return config
+            self._output("Select a listed project number or id.")
+
+    def _lock_path(self, config: ResolvedConfiguration, *, must_exist: bool = False) -> Path:
+        default = self.root / "locks" / f"{config.project_id}.lock.json"
+        if must_exist and default.is_file():
+            return default
+        if must_exist and not default.is_file():
+            self._output(
+                f"No lock found at {default}; resolve will be required before this action."
+            )
+        value = self._ask("Deployment lock path", default=str(default))
+        return Path(value).expanduser()
+
+    def _project_config(self, project_id: str) -> ResolvedConfiguration | None:
+        try:
+            loaded = load_configuration(self.root, project_id=project_id)
+        except ConfigurationError as exc:
+            self._output(f"error: {exc}")
+            return None
+        return loaded[0].config
+
+    def _ensure_secrets(self, config: ResolvedConfiguration) -> bool:
+        project_dir = self.root / "projects" / config.project_id
+        secrets_path = project_dir / "secrets.env"
+        if secrets_path.exists():
+            return True
+        if not config.secrets:
+            return True
+        if not self._confirm("Create secrets.env now and enter secret values?", default=True):
+            self._output(
+                f"Create {secrets_path} later from secrets.env.example, then use "
+                "Deploy or update a shop."
+            )
+            return False
+        lines: list[str] = []
+        for secret in config.secrets:
+            while True:
+                value = self._secret_input(f"{secret.name}: ")
+                if value:
+                    break
+                self._output("A value is required.")
+            lines.append(f"{secret.name}={value}\n")
+        secrets_path.write_text("".join(lines), encoding="utf-8")
+        os.chmod(secrets_path, 0o600)
+        self._output(f"Created {secrets_path} with mode 0600.")
+        return True
+
+    def _setup_new_shop(self) -> int:
+        root = Path(self._ask("Deployment repository root", default=str(self.root))).expanduser()
+        if not root.is_absolute():
+            root = (Path.cwd() / root).resolve()
+        self.root = root
+        organisation_exists = (root / "organisation.toml").exists()
+        project_id = self._ask("Project id")
+        project_name = self._ask("Shop name")
+        domains_text = self._ask("Shop domains (comma-separated)")
+        domains = [item.strip() for item in domains_text.split(",") if item.strip()]
+
+        argv = [
+            "init",
+            str(root),
+            "--project",
+            project_id,
+            "--name",
+            project_name,
+        ]
+        for domain in domains:
+            argv.extend(["--domain", domain])
+        if not organisation_exists:
+            argv.extend(
+                [
+                    "--organisation",
+                    self._ask("Organisation id"),
+                    "--organisation-name",
+                    self._ask("Organisation name"),
+                ]
+            )
+        if not self._run(argv):
+            return 0
+
+        config = self._project_config(project_id)
+        if config is None:
+            return 0
+        if not self._ensure_secrets(config):
+            return 0
+        if not self._run(
+            [
+                "validate",
+                str(root),
+                "--project",
+                project_id,
+                "--require-secrets",
+            ]
+        ):
+            return 0
+
+        lock_path = root / "locks" / f"{project_id}.lock.json"
+        if not self._run(
+            [
+                "resolve",
+                str(root),
+                "--project",
+                project_id,
+                "--output",
+                str(lock_path),
+            ]
+        ):
+            return 0
+        if not self._run(
+            [
+                "build",
+                str(root),
+                "--project",
+                project_id,
+                "--lock",
+                str(lock_path),
+            ]
+        ):
+            return 0
+        if self._confirm("Deploy the new shop now?", default=True):
+            if not self._run(
+                [
+                    "plan",
+                    str(root),
+                    "--project",
+                    project_id,
+                    "--lock",
+                    str(lock_path),
+                ]
+            ):
+                return 0
+            if self._confirm("Apply this plan?", default=True) and self._run(
+                [
+                    "apply",
+                    str(root),
+                    "--project",
+                    project_id,
+                    "--lock",
+                    str(lock_path),
+                ]
+            ):
+                self._run(["verify", str(root), "--project", project_id])
+        return 0
+
+    def _deploy_shop(self) -> int:
+        config = self._select_project()
+        if config is None:
+            return 0
+        validate_argv = ["validate", str(self.root), "--project", config.project_id]
+        secrets_path = self.root / "projects" / config.project_id / "secrets.env"
+        if secrets_path.exists():
+            validate_argv.append("--require-secrets")
+        if not self._run(validate_argv):
+            return 0
+        lock_path = self._lock_path(config)
+        if self._confirm("Resolve or update the deployment lock?", default=True):
+            resolve_argv = [
+                "resolve",
+                str(self.root),
+                "--project",
+                config.project_id,
+                "--output",
+                str(lock_path),
+            ]
+            if lock_path.exists():
+                resolve_argv.extend(["--existing-lock", str(lock_path)])
+            if not self._run(resolve_argv):
+                return 0
+        if not lock_path.is_file():
+            self._output(f"Lock file is missing: {lock_path}")
+            return 0
+        if not self._run(
+            [
+                "build",
+                str(self.root),
+                "--project",
+                config.project_id,
+                "--lock",
+                str(lock_path),
+            ]
+        ):
+            return 0
+        if not self._run(
+            [
+                "plan",
+                str(self.root),
+                "--project",
+                config.project_id,
+                "--lock",
+                str(lock_path),
+            ]
+        ):
+            return 0
+        if self._confirm("Apply this plan?", default=True) and self._run(
+            [
+                "apply",
+                str(self.root),
+                "--project",
+                config.project_id,
+                "--lock",
+                str(lock_path),
+            ]
+        ):
+            self._run(["verify", str(self.root), "--project", config.project_id])
+        return 0
+
+    def _check_status(self) -> int:
+        config = self._select_project()
+        if config is None:
+            return 0
+        self._run(["status", str(self.root), "--project", config.project_id])
+        verify_argv = ["verify", str(self.root), "--project", config.project_id]
+        health_url = self._ask("Optional HTTP health URL", required=False)
+        if health_url:
+            verify_argv.extend(["--health-url", health_url])
+        self._run(verify_argv)
+        return 0
+
+    def _tls_extra_args(self, config: ResolvedConfiguration) -> list[str]:
+        if config.settings.tls.challenge == "dns-01":
+            dns_file = self._ask("DNS TXT record file path")
+            return ["--dns-file", dns_file]
+        return []
+
+    def _tls_project_action(self, action: str) -> int:
+        config = self._select_project()
+        if config is None:
+            return 0
+        argv = ["tls", action, str(self.root), "--project", config.project_id]
+        if action in {"issue", "renew"}:
+            argv.extend(self._tls_extra_args(config))
+        self._run(argv)
+        return 0
+
+    def _tls_menu(self) -> int:
+        self._choose(
+            "TLS certificates",
+            [
+                (
+                    "Issue a certificate",
+                    "request and stage a certificate",
+                    lambda: self._tls_project_action("issue"),
+                ),
+                (
+                    "Renew a certificate",
+                    "renew when due and stage it for host nginx",
+                    lambda: self._tls_project_action("renew"),
+                ),
+                (
+                    "Show certificate status",
+                    "show domains and expiry for a project",
+                    lambda: self._tls_project_action("status"),
+                ),
+                (
+                    "Renew all due projects",
+                    "run renewal for every TLS-enabled project in this repository",
+                    lambda: self._run(["tls", "renew", "--all", str(self.root)]) and 0,
+                ),
+                ("Back", "return to the main menu", lambda: None),
+            ],
+        )
+        return 0
+
+    def _select_repository(
+        self,
+        config: ResolvedConfiguration | None = None,
+    ) -> tuple[str, str | None] | None:
+        if config is None:
+            if not self._confirm("Use a project's configured destination?", default=True):
+                return self._ask("Restic repository URL"), None
+            config = self._select_project()
+            if config is None:
+                return None
+        destinations = config.settings.backup.destinations
+        if destinations:
+            if len(destinations) == 1:
+                destination = destinations[0]
+                return destination_repository_url(destination), destination.name
+            self._output("Backup destinations:")
+            for index, destination in enumerate(destinations, start=1):
+                self._output(f"  {index}. {destination.name} ({destination.type})")
+            while True:
+                raw = self._ask("Select destination number or name")
+                for index, destination in enumerate(destinations, start=1):
+                    if raw == str(index) or raw == destination.name:
+                        return destination_repository_url(destination), destination.name
+                self._output("Select a listed destination number or name.")
+        return self._ask("Restic repository URL"), None
+
+    def _backup_create(self) -> int:
+        config = self._select_project()
+        if config is None:
+            return 0
+        lock_path = self._lock_path(config, must_exist=True)
+        selected = self._select_repository(config)
+        if selected is None:
+            return 0
+        repository, destination_name = selected
+        argv = [
+            "backup",
+            "create",
+            str(self.root),
+            "--project",
+            config.project_id,
+            "--lock",
+            str(lock_path),
+        ]
+        # If a configured destination was selected, prefer its name; otherwise
+        # pass the explicit repository override.
+        destination_names = {item.name for item in config.settings.backup.destinations}
+        if destination_name is not None and destination_name in destination_names:
+            argv.extend(["--destination", destination_name])
+        else:
+            argv.extend(["--repository", repository])
+        self._run(argv)
+        return 0
+
+    def _backup_snapshots(self, *, verify: bool) -> int:
+        selected = self._select_repository()
+        if selected is None:
+            return 0
+        repository, _name = selected
+        command = "verify" if verify else "snapshots"
+        self._run(["backup", command, "--repository", repository])
+        return 0
+
+    def _backup_restore(self) -> int:
+        selected = self._select_repository()
+        if selected is None:
+            return 0
+        repository, _name = selected
+        snapshot = self._ask("Snapshot id")
+        target = self._ask("Restore target directory")
+        manifest = self._ask("Backup manifest path (optional)", required=False)
+        argv = [
+            "restore",
+            "--repository",
+            repository,
+            "--snapshot",
+            snapshot,
+            "--target",
+            target,
+        ]
+        if manifest:
+            argv.extend(["--manifest", manifest])
+        self._run(argv)
+        return 0
+
+    def _backup_menu(self) -> int:
+        self._choose(
+            "Backup and restore",
+            [
+                ("Create backup now", "run a manual backup for one project", self._backup_create),
+                (
+                    "List snapshots",
+                    "list Restic snapshots for a repository",
+                    lambda: self._backup_snapshots(verify=False),
+                ),
+                (
+                    "Verify repository",
+                    "run Restic repository integrity verification",
+                    lambda: self._backup_snapshots(verify=True),
+                ),
+                (
+                    "Restore a backup",
+                    "show a restore plan and restore with confirmation",
+                    self._backup_restore,
+                ),
+                (
+                    "Run due scheduled backups",
+                    "check schedules and back up projects that are due now",
+                    lambda: self._run(["backup", "run-scheduled", str(self.root)]) and 0,
+                ),
+                ("Back", "return to the main menu", lambda: None),
+            ],
+        )
+        return 0
+
+    def _customisation_menu(self) -> int:
+        self._choose(
+            "Customisations",
+            [
+                (
+                    "Create workspace",
+                    "extract a workspace for a project lock",
+                    self._workspace_create,
+                ),
+                (
+                    "Detect changes",
+                    "list changes in a workspace relative to its baseline",
+                    self._changes,
+                ),
+                (
+                    "Capture changes",
+                    "review classifications and write approved deltas",
+                    self._capture,
+                ),
+                (
+                    "Reconcile patches",
+                    "apply a customisation repository to a new baseline",
+                    self._reconcile,
+                ),
+                ("Back", "return to the main menu", lambda: None),
+            ],
+        )
+        return 0
+
+    def _workspace_create(self) -> int:
+        config = self._select_project()
+        if config is None:
+            return 0
+        lock_path = self._lock_path(config, must_exist=True)
+        workspace = self._ask(
+            "Workspace directory",
+            default=str(self.root / ".shopstack-workspaces" / config.project_id),
+        )
+        self._run(
+            [
+                "workspace",
+                str(self.root),
+                "--project",
+                config.project_id,
+                "--lock",
+                str(lock_path),
+                "--workspace-dir",
+                workspace,
+            ]
+        )
+        return 0
+
+    def _changes(self) -> int:
+        workspace = self._ask("Workspace directory")
+        self._run(["changes", "--workspace-dir", workspace])
+        return 0
+
+    def _capture(self) -> int:
+        workspace = self._ask("Workspace directory")
+        customisation = self._ask("Customisation repository directory")
+        self._run(
+            [
+                "capture",
+                "--workspace-dir",
+                workspace,
+                "--customisation-dir",
+                customisation,
+            ]
+        )
+        return 0
+
+    def _reconcile(self) -> int:
+        customisation = self._ask("Customisation repository directory")
+        old_baseline = self._ask("Old baseline directory")
+        new_baseline = self._ask("New baseline directory")
+        self._run(
+            [
+                "reconcile",
+                "--customisation-dir",
+                customisation,
+                "--old-baseline-dir",
+                old_baseline,
+                "--new-baseline-dir",
+                new_baseline,
+            ]
+        )
+        return 0
+
+    def _change_root(self) -> int:
+        self._output(f"Current deployment repository root: {self.root}")
+        value = self._ask("Deployment repository root", default=str(self.root))
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            path = (Path.cwd() / path).resolve()
+        if not path.is_dir():
+            self._output(f"Directory does not exist: {path}")
+            return 0
+        self.root = path
+        self._output(f"Deployment repository root set to {self.root}.")
+        return 0
+
+    def _show_host(self) -> int:
+        self._output(f"Deployment repository root: {self.root}")
+        nginx_version = os.environ.get("SHOPSTACK_NGINX_VERSION", "not reported")
+        self._output(f"Installed host nginx version: {nginx_version}")
+        self._run(["version"])
+        projects = self._load_projects()
+        if projects:
+            self._output(f"Projects in this repository: {len(projects)}")
+        else:
+            self._output("Projects in this repository: none")
+        self._output(
+            "Host prerequisites are installed by the host bootstrap; run "
+            "`./bin/shopstack install` on the host if they are missing."
+        )
+        return 0
+
+
+def run_menu(
+    runner: Callable[[Sequence[str]], int],
+    *,
+    root: Path,
+    input_func: Callable[[str], str] = input,
+    output: Callable[[str], None] = print,
+    secret_input: Callable[[str], str] = getpass.getpass,
+) -> int:
+    """Run the interactive Shopstack menu."""
+    return MenuApp(
+        runner,
+        root=root,
+        input_func=input_func,
+        output=output,
+        secret_input=secret_input,
+    ).run()

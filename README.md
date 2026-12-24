@@ -11,7 +11,7 @@ Documentation is organised around a single source of truth per topic. This READM
 | Understand the project scope and documentation map | This README and [DOCUMENTATION.md](DOCUMENTATION.md) |
 | Read the normative requirements | [SPECIFICATION.md](SPECIFICATION.md) |
 | Understand the enduring system architecture | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| Bootstrap a host and create a new shop | [OPERATIONS.md](OPERATIONS.md), starting with [Bootstrap](OPERATIONS.md#1-bootstrap) and [New shop runbook](OPERATIONS.md#2-new-shop-runbook) |
+| Bootstrap a host, use the interactive menu or create a new shop | [OPERATIONS.md](OPERATIONS.md), starting with [Bootstrap](OPERATIONS.md#1-bootstrap), [Interactive menu](OPERATIONS.md#interactive-menu) and [New shop runbook](OPERATIONS.md#2-new-shop-runbook) |
 | Define organisation, project and secret configuration | [CONFIGURATION.md](CONFIGURATION.md) |
 | Understand compatibility metadata, version policies, locks and restore mode | [VERSIONING.md](VERSIONING.md) |
 | Understand Compose rendering, planning, apply, state, status, verification and host ingress | [INFRASTRUCTURE.md](INFRASTRUCTURE.md) |

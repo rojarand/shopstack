@@ -68,6 +68,7 @@ The framework MUST provide distinct operations for:
 6. verification;
 7. deployment-state recording.
 
+- An optional interactive menu MAY wrap the CLI; it MUST delegate to the same command implementations, show the equivalent command and preserve confirmation safeguards.
 - Plans MUST distinguish no-op and required changes.
 - Unchanged configuration MUST NOT cause unnecessary recreation of stateful services.
 - Destructive operations MUST require explicit safeguards and confirmation.

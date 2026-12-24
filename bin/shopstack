@@ -68,6 +68,10 @@ if [ "${1:-}" = "install" ]; then
     exit 0
 fi
 
+if [ "$#" -eq 0 ]; then
+    set -- menu
+fi
+
 # Forward host environment variables for declared project secrets and known
 # runtime settings into the container, without listing or printing values.
 SECRET_NAMES=""
@@ -126,11 +130,17 @@ if [ -n "$DOCKER_GID" ]; then
     GROUP_ADD="--group-add $DOCKER_GID"
 fi
 
+INTERACTIVE_FLAGS="-i"
+if [ -t 0 ] && [ -t 1 ]; then
+    INTERACTIVE_FLAGS="-it"
+fi
+
 run_cli() {
     # shellcheck disable=SC2086
     if [ "$USE_SUDO" -eq 1 ]; then
         sudo docker run --rm \
             --user "$(id -u):$(id -g)" \
+            $INTERACTIVE_FLAGS \
             $GROUP_ADD \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$WORKSPACE_ROOT:/workspace" \
@@ -144,6 +154,7 @@ run_cli() {
         # shellcheck disable=SC2086
         docker run --rm \
             --user "$(id -u):$(id -g)" \
+            $INTERACTIVE_FLAGS \
             $GROUP_ADD \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$WORKSPACE_ROOT:/workspace" \

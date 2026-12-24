@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from shopstack.config import load_configuration
+from shopstack.menu import MenuApp
+from shopstack.versioning import resolve_lock, write_lock
+from tests.support import TEST_NGINX_VERSION, fixture_catalog, write_config
+
+
+def _scripted(values: list[str]) -> Callable[[str], str]:
+    iterator = iter(values)
+
+    def read(_prompt: str) -> str:
+        return next(iterator)
+
+    return read
+
+
+def test_menu_exits_and_prints_parenthetical_descriptions(tmp_path: Path) -> None:
+    output: list[str] = []
+    app = MenuApp(
+        lambda _argv: 0,
+        root=tmp_path,
+        input_func=_scripted(["9"]),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    rendered = "\n".join(output)
+    assert "Shopstack menu" in rendered
+    assert "1. Set up a new shop (" in rendered
+    assert "9. Exit (leave the interactive menu)" in rendered
+
+
+def test_menu_deploy_flow_delegates_to_existing_commands(tmp_path: Path) -> None:
+    write_config(tmp_path)
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    lock = resolve_lock(
+        config,
+        fixture_catalog(),
+        platform="linux/amd64",
+        shopstack_version="0.1.0",
+        shopstack_revision="rev",
+        installed_web_server_version=TEST_NGINX_VERSION,
+    )
+    write_lock(lock, tmp_path / "locks" / "shop.lock.json")
+    calls: list[list[str]] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    input_values = iter(
+        [
+            "2",  # Deploy or update a shop
+            "",  # default lock path
+            "",  # resolve/update lock: yes
+            "",  # apply plan: yes
+            "9",  # Exit
+        ]
+    )
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=lambda _line: None,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls[0] == ["validate", str(tmp_path), "--project", "shop"]
+    assert calls[1][:4] == ["resolve", str(tmp_path), "--project", "shop"]
+    assert calls[2][:4] == ["build", str(tmp_path), "--project", "shop"]
+    assert calls[3][:4] == ["plan", str(tmp_path), "--project", "shop"]
+    assert calls[4][:4] == ["apply", str(tmp_path), "--project", "shop"]
+    assert calls[5] == ["verify", str(tmp_path), "--project", "shop"]
+
+
+def test_menu_tls_status_delegates_to_tls_command(tmp_path: Path) -> None:
+    write_config(tmp_path)
+    calls: list[list[str]] = []
+    input_values = iter(["4", "3", "9"])
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=lambda _line: None,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [["tls", "status", str(tmp_path), "--project", "shop"]]
+
+
+def test_menu_new_shop_wizard_creates_config_secrets_and_lock(tmp_path: Path) -> None:
+    from shopstack.cli import main
+
+    calls: list[list[str]] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        if argv[0] in {"init", "validate", "resolve"}:
+            return main(list(argv))
+        return 0
+
+    input_values = iter(
+        [
+            "1",  # Set up a new shop
+            str(tmp_path),  # deployment root
+            "new-shop",  # project id
+            "New Shop",  # shop name
+            "new.example.test",  # domains
+            "org",  # organisation id
+            "Example Organisation",  # organisation name
+            "",  # create secrets.env: yes
+            "",  # deploy now: yes
+            "",  # apply plan: yes
+            "9",  # Exit
+        ]
+    )
+    secrets = iter(["db-secret", "admin-secret"])
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=lambda _line: None,
+        secret_input=lambda _prompt: next(secrets),
+    )
+
+    assert app.run() == 0
+
+    project_dir = tmp_path / "projects" / "new-shop"
+    assert (tmp_path / "organisation.toml").is_file()
+    assert (project_dir / "project.toml").is_file()
+    secrets_file = project_dir / "secrets.env"
+    assert secrets_file.stat().st_mode & 0o777 == 0o600
+    assert "DATABASE_PASSWORD=db-secret" in secrets_file.read_text(encoding="utf-8")
+    assert (tmp_path / "locks" / "new-shop.lock.json").is_file()
+    assert [call[0] for call in calls] == [
+        "init",
+        "validate",
+        "resolve",
+        "build",
+        "plan",
+        "apply",
+        "verify",
+    ]

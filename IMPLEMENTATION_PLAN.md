@@ -260,3 +260,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented and live-verified.
 - **Delivered:** Fixed the runtime image rclone download by sending an explicit User-Agent; preserved PrestaShop's application front-controller `index.php` instead of overwriting it with the outer installer wrapper; added writable theme asset cache directories during container startup; added Apache `ServerName` configuration; improved `scripts/e2e-acceptance.sh` cleanup, failure inspection support, and install/startup wait timeout.
 - **Evidence:** `scripts/e2e-acceptance.sh` completed end-to-end on the live Docker and host nginx environment (`e2e acceptance flow completed`, exit 0), including PrestaShop artifact build, non-interactive CLI installation, apply, verification, direct app HTTP check and host nginx proxied HTTP check. `pytest` (199 passed); `ruff check .`; `ruff format --check .`; `mypy` (99 files).
+
+## Interactive menu
+
+- **Status:** Implemented.
+- **Delivered:** Added `shopstack menu` (also the default when `./bin/shopstack` is invoked without arguments) with an interactive main menu and submenus for new-shop setup, deploy/update, status and health, TLS, backup/restore, customisations, repository root selection and host information. Every action prompts for missing values, prints the equivalent CLI command and delegates to the existing `main` command implementations, preserving plans, confirmations and secret handling. Added menu tests covering exit descriptions, deploy delegation, TLS status delegation and the new-shop wizard including config, secrets file permissions, lock generation and command sequence.
+- **Evidence:** `pytest` (203 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files).

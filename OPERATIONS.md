@@ -22,6 +22,16 @@ Operators must not edit Shopstack-managed nginx files directly. Change project d
 
 Do not install or rely on a host Python runtime.
 
+## Interactive menu
+
+Run the menu from the deployment repository root:
+
+```sh
+/path/to/shopstack/bin/shopstack menu
+```
+
+Running the launcher with no arguments also opens the menu. It presents outcome-based options with short parenthetical explanations, prompts for missing values, prints the equivalent `shopstack` command before executing it, and delegates to the existing CLI implementations. Validation, plan/apply, TLS, backup/restore and customisation safeguards remain in those commands. Host prerequisite installation and timer scripts remain host-side commands documented in [Bootstrap](#1-bootstrap), [TLS](TLS.md#renewal-schedule-and-host-reload) and [Scheduled backups](BACKUP.md#scheduled-backups).
+
 ## 2. New shop runbook
 
 1. Bootstrap the host once as described in [Bootstrap](#1-bootstrap).

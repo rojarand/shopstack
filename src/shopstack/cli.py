@@ -135,6 +135,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("version", help="Show the Shopstack version.")
 
+    menu_parser = subparsers.add_parser(
+        "menu",
+        help="Launch the interactive menu over existing commands.",
+    )
+    menu_parser.add_argument(
+        "--root",
+        default=Path("."),
+        type=Path,
+        help="Initial deployment repository root (default: current directory).",
+    )
+
     init_parser = subparsers.add_parser(
         "init",
         help="Create configuration files for a new shop project.",
@@ -717,6 +728,12 @@ def _print_verify_report(report: VerificationReport) -> None:
     for name in sorted(report.networks):
         print(f"  {name}: {'present' if report.networks[name] else 'MISSING'}")
     print(f"verification: {'healthy' if report.healthy else 'failed'}")
+
+
+def _run_menu(args: argparse.Namespace) -> int:
+    from shopstack.menu import run_menu
+
+    return run_menu(lambda argv: main(list(argv)), root=args.root)
 
 
 def _run_init(args: argparse.Namespace) -> int:
@@ -1786,6 +1803,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "version":
         print(f"shopstack {__version__}")
         return 0
+    if args.command == "menu":
+        return _run_menu(args)
     if args.command == "init":
         return _run_init(args)
     if args.command == "validate":
