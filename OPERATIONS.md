@@ -36,6 +36,8 @@ Run the menu from a deployment repository, not from the Shopstack framework repo
 
 After an apply or TLS issue/renew, the menu explains that host nginx changes are staged but not active yet, prints the expected shop addresses, DNS and firewall checks, and asks whether to exit so the host launcher can synchronize `/etc/nginx/conf.d` and reload nginx. Host nginx is not reloaded while the menu process remains open.
 
+Guided setup continues after the initial deployment. When the menu exits to synchronize host nginx, the launcher automatically resumes the menu with the next guided stage. The wizard then offers to enable HTTPS through Let's Encrypt HTTP-01, guides backup destination and schedule configuration, initializes the configured backup repository, and finishes with a summary of shop/admin addresses, configuration paths, TLS/backup status and host maintenance timer commands. Choosing to decline a step records that it was skipped and still lets the remaining steps continue.
+
 The menu also includes `Clean up a shop deployment`, which requires typing the project id to confirm full removal of runtime resources, image, ingress route, state, project configuration and lock. Cleanup plan and command details are documented in [Destroying a deployment](INFRASTRUCTURE.md#destroying-a-deployment). After cleanup the menu prompts to exit so the host launcher removes the nginx route and reloads nginx.
 
 ## 2. New shop runbook

@@ -13,7 +13,8 @@ A host Python installation is **not** required and must not become a runtime or 
 
 - `src/shopstack/` - Python package and CLI.
 - `src/shopstack/ingress/` - host nginx rendering, loopback port allocation, version validation and staged files.
-- `src/shopstack/menu.py` - interactive menu that delegates to existing CLI commands.
+- `src/shopstack/menu.py` - interactive menu that delegates to existing CLI commands and guided post-install setup.
+- `src/shopstack/config/edit.py` - project configuration edits for guided TLS and backup setup.
 - `src/shopstack/infrastructure/` - Docker Compose provider, planner and rendering.
 - `src/shopstack/cleanup.py` - planned destructive project deployment cleanup.
 - `src/shopstack/state/` - deployment state recording, drift and verification.

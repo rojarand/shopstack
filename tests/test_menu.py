@@ -142,7 +142,8 @@ def test_menu_new_shop_wizard_creates_config_secrets_and_lock(tmp_path: Path) ->
         secret_input=lambda _prompt: next(secrets),
     )
 
-    assert app.run() == 0
+    assert app.run() == 42
+    assert (tmp_path / ".shopstack-state" / "wizard.json").is_file()
 
     project_dir = tmp_path / "projects" / "new-shop"
     assert (tmp_path / "organisation.toml").is_file()
@@ -319,3 +320,62 @@ def test_menu_cleanup_requires_project_id_and_delegates_destroy(tmp_path: Path) 
     rendered = "\n".join(output)
     assert "WARNING: destructive cleanup." in rendered
     assert "Host nginx route removal is staged" in rendered
+
+
+def test_menu_resumes_guided_setup_after_host_sync(tmp_path: Path) -> None:
+    from shopstack.config import configure_backup, enable_tls, init_project
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    enable_tls(tmp_path, "shop", email="ops@example.test")
+    configure_backup(
+        tmp_path,
+        "shop",
+        destination_name="remote",
+        destination_type="sftp",
+        remote=None,
+        user="backup",
+        host="backup.example.test",
+        path="/srv/backups/shop",
+        schedule="0 2 * * *",
+        timezone="UTC",
+        required_secrets=["RESTIC_PASSWORD", "BACKUP_SFTP_PRIVATE_KEY"],
+    )
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text(
+        "DATABASE_PASSWORD=db-password\n"
+        "ADMIN_PASSWORD=admin-password\n"
+        "RESTIC_PASSWORD=restic-password\n"
+        "BACKUP_SFTP_PRIVATE_KEY=key-value\n",
+        encoding="utf-8",
+    )
+    secrets_path.chmod(0o600)
+    wizard_dir = tmp_path / ".shopstack-state"
+    wizard_dir.mkdir(parents=True)
+    (wizard_dir / "wizard.json").write_text(
+        '{"stage": "after_apply", "organisation_id": "org", "project_id": "shop"}\n',
+        encoding="utf-8",
+    )
+    output: list[str] = []
+    inputs = iter([""])  # exit after guided summary: yes
+
+    app = MenuApp(
+        lambda _argv: 0,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    rendered = "\n".join(output)
+    assert "Continuing guided setup for org/shop" in rendered
+    assert "Guided setup complete for org/shop." in rendered
+    assert "TLS: enabled; Backup: configured" in rendered
+    assert not (wizard_dir / "wizard.json").exists()

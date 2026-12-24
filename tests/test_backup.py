@@ -439,3 +439,63 @@ required_secrets = ["BACKUP_KEY"]
         == 0
     )
     assert capsys.readouterr().out == ""
+
+
+def test_cli_backup_init_uses_configured_destination(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from shopstack.cli import main
+    from shopstack.config import load_configuration
+    from tests.support import write_config
+
+    write_config(tmp_path)
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "BACKUP_KEY"
+purpose = "Backup encryption"
+
+[settings.backup]
+enabled = true
+schedule = "0 2 * * *"
+timezone = "UTC"
+
+[[settings.backup.destinations]]
+name = "remote"
+type = "sftp"
+user = "backup"
+host = "backup.example.com"
+path = "/srv/backups/shop"
+required_secrets = ["BACKUP_KEY"]
+""",
+        encoding="utf-8",
+    )
+    load_configuration(tmp_path, project_id="shop")
+    restic = tmp_path / "fake-restic"
+    restic.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    restic.chmod(0o755)
+
+    assert (
+        main(
+            [
+                "backup",
+                "init",
+                str(tmp_path),
+                "--project",
+                "shop",
+                "--destination",
+                "remote",
+                "--restic-bin",
+                str(restic),
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "destination: remote" in captured.out
+    assert (
+        "initialized repository: sftp:backup@backup.example.com:/srv/backups/shop" in captured.out
+    )

@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import getpass
+import json
 import os
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from shopstack.backup import destination_repository_url
-from shopstack.config import ConfigurationError, ResolvedConfiguration, load_configuration
+from shopstack.config import (
+    ConfigurationError,
+    ResolvedConfiguration,
+    configure_backup,
+    enable_tls,
+    load_configuration,
+)
 from shopstack.config.models import IDENTIFIER_PATTERN
 
 
@@ -33,6 +40,8 @@ class MenuApp:
         self._host_sync_pending = False
         self._host_sync_kind = "ingress"
         self._exit_requested = False
+        self._return_code = 0
+        self._resume_after_sync = False
         self._input = input_func
         self._output = output
         self._secret_input = secret_input
@@ -57,9 +66,17 @@ class MenuApp:
             )
 
     def run(self) -> int:
-        """Run the main menu until the operator exits."""
+        """Run the main menu, resuming guided setup after a host sync if needed."""
         self._warn_if_framework_repo()
         try:
+            wizard_state = self._take_wizard_state()
+            if wizard_state is not None:
+                self._continue_guided_setup(wizard_state)
+                if self._host_sync_pending:
+                    self._finish_host_sync_prompt()
+                    self._host_sync_pending = False
+                if self._exit_requested:
+                    return self._return_code
             return self._run_loop()
         except (EOFError, KeyboardInterrupt):
             self._output("")
@@ -123,7 +140,7 @@ class MenuApp:
                 self._finish_host_sync_prompt()
                 self._host_sync_pending = False
             if choice is None or self._exit_requested:
-                return 0
+                return self._return_code
 
     def _exit(self) -> None:
         return None
@@ -281,6 +298,7 @@ class MenuApp:
         ):
             self._output("Exiting menu so the host launcher can apply the ingress changes.")
             self._exit_requested = True
+            self._return_code = 42 if self._resume_after_sync else 0
         self._output(
             "Reminder: host nginx will not be reloaded until you exit the menu (option 10)."
         )
@@ -536,8 +554,321 @@ class MenuApp:
                     "Checks containers, configuration digests, named volumes and networks. "
                     "The first application start runs the PrestaShop installer.",
                 )
-                self._run(["verify", str(root), "--project", project_id])
+                if self._run(["verify", str(root), "--project", project_id]):
+                    self._save_wizard_state("after_apply", config)
+                    self._resume_after_sync = True
         return 0
+
+    def _wizard_state_path(self) -> Path:
+        return self.root / ".shopstack-state" / "wizard.json"
+
+    def _save_wizard_state(self, stage: str, config: ResolvedConfiguration) -> None:
+        path = self._wizard_state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "stage": stage,
+                    "organisation_id": config.organisation_id,
+                    "project_id": config.project_id,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    def _take_wizard_state(self) -> dict[str, str] | None:
+        path = self._wizard_state_path()
+        if not path.is_file():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            self._output(f"warning: ignoring invalid guided setup state: {exc}")
+            path.unlink(missing_ok=True)
+            return None
+        path.unlink(missing_ok=True)
+        if not isinstance(raw, dict):
+            return None
+        return {str(key): str(value) for key, value in raw.items()}
+
+    def _ensure_named_secrets(
+        self,
+        config: ResolvedConfiguration,
+        names: list[str],
+    ) -> bool:
+        project_dir = self.root / "projects" / config.project_id
+        secrets_path = project_dir / "secrets.env"
+        lines = (
+            secrets_path.read_text(encoding="utf-8").splitlines() if secrets_path.exists() else []
+        )
+        existing: dict[str, int] = {}
+        for index, line in enumerate(lines):
+            if "=" in line and not line.lstrip().startswith("#"):
+                existing[line.split("=", 1)[0].strip()] = index
+        purposes = {secret.name: secret.purpose for secret in config.secrets}
+        for name in names:
+            current = ""
+            if name in existing:
+                current = lines[existing[name]].split("=", 1)[1].strip()
+            if current:
+                continue
+            self._output(f"{name}: {purposes.get(name, 'backup secret')}")
+            while True:
+                value = self._secret_input(f"{name}: ")
+                if value:
+                    break
+                self._output("A value is required.")
+            new_line = f"{name}={value}"
+            if name in existing:
+                lines[existing[name]] = new_line
+            else:
+                lines.append(new_line)
+        secrets_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.chmod(secrets_path, 0o600)
+        return True
+
+    def _guided_enable_tls(self, config: ResolvedConfiguration) -> bool:
+        self._step(
+            1,
+            3,
+            "Enable HTTPS",
+            "The shop is currently reachable over HTTP. Let's Encrypt can issue a "
+            "certificate using an HTTP-01 challenge served by host nginx.",
+        )
+        if config.settings.tls.enabled:
+            self._output("HTTPS is already enabled in project configuration.")
+            return False
+        if not self._confirm("Enable HTTPS now using Let's Encrypt?", default=True):
+            self._output("Skipped HTTPS for now; the shop remains HTTP-only.")
+            return False
+        email = self._ask("TLS contact email", default=f"admin@{config.domains[0]}")
+        try:
+            enable_tls(self.root, config.project_id, email=email)
+        except ConfigurationError as exc:
+            self._output(f"error: {exc}")
+            return False
+        updated = self._project_config(config.project_id)
+        if updated is None:
+            return False
+        config = updated
+        self._active_config = config
+        self._output(f"Updated {self.root / 'projects' / config.project_id / 'project.toml'}.")
+        validate_argv = ["validate", str(self.root), "--project", config.project_id]
+        secrets_path = self.root / "projects" / config.project_id / "secrets.env"
+        if secrets_path.exists():
+            validate_argv.append("--require-secrets")
+        if not self._run(validate_argv):
+            return False
+        if not self._run(["tls", "issue", str(self.root), "--project", config.project_id]):
+            return False
+        lock_path = self.root / "locks" / f"{config.project_id}.lock.json"
+        if not lock_path.is_file():
+            self._output(f"Lock file is missing: {lock_path}")
+            return False
+        if not self._run(
+            [
+                "apply",
+                str(self.root),
+                "--project",
+                config.project_id,
+                "--lock",
+                str(lock_path),
+            ]
+        ):
+            return False
+        self._output(
+            "HTTPS configuration staged. Exit the menu to synchronize nginx; "
+            "guided setup continues automatically."
+        )
+        self._save_wizard_state("after_tls", config)
+        self._resume_after_sync = True
+        return True
+
+    def _guided_configure_backup(
+        self,
+        config: ResolvedConfiguration,
+    ) -> ResolvedConfiguration | None:
+        self._output("Choose backup destination type:")
+        self._output("  1. sftp (remote Linux host over SSH)")
+        self._output("  2. google-drive (Google Drive through rclone)")
+        while True:
+            choice = self._ask("Destination type", default="1")
+            if choice in {"1", "sftp"}:
+                destination_type = "sftp"
+                default_name = "remote-sftp"
+                break
+            if choice in {"2", "google-drive", "google"}:
+                destination_type = "google-drive"
+                default_name = "google-drive"
+                break
+            self._output("Enter 1 or 2.")
+        name = self._ask_identifier("Destination name", default=default_name)
+        remote: str | None = None
+        user: str | None = None
+        host: str | None = None
+        if destination_type == "sftp":
+            user = self._ask("SFTP user", default="backup")
+            host = self._ask("SFTP host")
+            path = self._ask(
+                "SFTP backup path",
+                default=f"/srv/backups/{config.project_id}",
+            )
+            required_secrets = ["RESTIC_PASSWORD", "BACKUP_SFTP_PRIVATE_KEY"]
+        else:
+            remote = self._ask("rclone remote name", default="gdrive")
+            path = self._ask("Google Drive backup path", default=f"shopstack/{config.project_id}")
+            required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
+        schedule = self._ask("Backup cron schedule", default="0 2 * * *")
+        timezone = self._ask("Backup timezone", default="UTC")
+        try:
+            configure_backup(
+                self.root,
+                config.project_id,
+                destination_name=name,
+                destination_type=destination_type,
+                remote=remote,
+                user=user,
+                host=host,
+                path=path,
+                schedule=schedule,
+                timezone=timezone,
+                required_secrets=required_secrets,
+            )
+        except ConfigurationError as exc:
+            self._output(f"error: {exc}")
+            return None
+        self._ensure_named_secrets(config, required_secrets)
+        updated = self._project_config(config.project_id)
+        if updated is None:
+            return None
+        self._active_config = updated
+        if not self._run(
+            [
+                "validate",
+                str(self.root),
+                "--project",
+                updated.project_id,
+                "--require-secrets",
+            ]
+        ):
+            return updated
+        if self._run(
+            [
+                "backup",
+                "init",
+                str(self.root),
+                "--project",
+                updated.project_id,
+                "--destination",
+                name,
+            ]
+        ):
+            self._output(f"Backup repository initialized for destination '{name}'.")
+        else:
+            self._output(
+                "Backup configuration saved, but repository initialization failed. "
+                "Check destination credentials and run `shopstack backup init` later."
+            )
+        return updated
+
+    def _guided_backup_and_finish(self, config: ResolvedConfiguration) -> None:
+        self._step(
+            2,
+            3,
+            "Configure backups",
+            "Backups capture configuration, lock, state, a database dump and persistent "
+            "application data, and can run on a schedule.",
+        )
+        if config.settings.backup.enabled:
+            destinations = ", ".join(
+                destination.name for destination in config.settings.backup.destinations
+            )
+            self._output(f"Backups are already enabled ({destinations or 'no destinations'}).")
+        elif self._confirm("Configure periodic backups now?", default=True):
+            updated = self._guided_configure_backup(config)
+            if updated is None:
+                self._output("Backup configuration was not completed.")
+            else:
+                config = updated
+        else:
+            self._output("Skipped backups. Configure them later in project.toml.")
+
+        refreshed = self._project_config(config.project_id) or config
+        self._active_config = refreshed
+        self._step(
+            3,
+            3,
+            "Final checks and summary",
+            "Review the shop address, admin access and next host maintenance steps.",
+        )
+        self._print_guided_summary(refreshed)
+        if self._confirm("Guided setup finished. Exit the menu now?", default=True):
+            self._exit_requested = True
+            self._return_code = 0
+
+    def _host_path(self, relative: Path) -> str:
+        if self._host_workspace_root:
+            return str(Path(self._host_workspace_root) / relative)
+        return str(self.root / relative)
+
+    def _print_guided_summary(self, config: ResolvedConfiguration) -> None:
+        scheme = "https" if config.settings.tls.enabled else "http"
+        self._output("")
+        self._output(f"Guided setup complete for {config.organisation_id}/{config.project_id}.")
+        for domain in config.domains:
+            self._output(f"  Shop: {scheme}://{domain}/")
+        for domain in config.domains:
+            self._output(f"  Admin: {scheme}://{domain}/admin/")
+        self._output(f"  Admin email: admin@{config.domains[0]}")
+        self._output(
+            "  Admin password: stored as ADMIN_PASSWORD in "
+            f"{self._host_path(Path('projects') / config.project_id / 'secrets.env')}"
+        )
+        project_relative = Path("projects") / config.project_id / "project.toml"
+        lock_relative = Path("locks") / f"{config.project_id}.lock.json"
+        self._output(f"  Configuration: {self._host_path(project_relative)}")
+        self._output(f"  Deployment lock: {self._host_path(lock_relative)}")
+        self._output(
+            f"  TLS: {'enabled' if config.settings.tls.enabled else 'not enabled'}; "
+            f"Backup: {'configured' if config.settings.backup.enabled else 'not configured'}"
+        )
+        workspace = self._host_workspace_root or str(self.root)
+        framework = os.environ.get("SHOPSTACK_HOST_FRAMEWORK_ROOT")
+        scripts = f"{framework}/scripts" if framework else "<shopstack-repo>/scripts"
+        if config.settings.tls.enabled:
+            self._output(
+                f"  Host TLS renewal timer: sudo {scripts}/install-tls-timer.sh {workspace}"
+            )
+        if config.settings.backup.enabled:
+            self._output(f"  Host backup timer: sudo {scripts}/install-backup-timer.sh {workspace}")
+        self._output(
+            "  Network: confirm DNS points at this host and TCP 80/443 are forwarded/allowed."
+        )
+
+    def _continue_guided_setup(self, state: dict[str, str]) -> None:
+        project_id = state.get("project_id")
+        if not project_id:
+            return
+        config = self._project_config(project_id)
+        if config is None:
+            return
+        self._active_config = config
+        self._output(
+            f"Continuing guided setup for {config.organisation_id}/{config.project_id} "
+            f"(stage: {state.get('stage', 'unknown')})."
+        )
+        stage = state.get("stage")
+        if stage == "after_apply":
+            if self._guided_enable_tls(config):
+                return
+            refreshed = self._project_config(project_id) or config
+            self._guided_backup_and_finish(refreshed)
+            return
+        if stage == "after_tls":
+            self._guided_backup_and_finish(config)
 
     def _deploy_shop(self) -> int:
         config = self._select_project()

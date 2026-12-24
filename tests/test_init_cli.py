@@ -234,3 +234,49 @@ def test_init_reports_root_creation_error_cleanly(
     captured = capsys.readouterr()
     assert "cannot create deployment repository root" in captured.err
     assert "Traceback" not in captured.err
+
+
+def test_config_edit_helpers_update_tls_and_backup(tmp_path: Path) -> None:
+    from shopstack.config import configure_backup, enable_tls, init_project, load_configuration
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    enable_tls(tmp_path, "shop", email="ops@example.test")
+    configure_backup(
+        tmp_path,
+        "shop",
+        destination_name="cloud",
+        destination_type="google-drive",
+        remote="gdrive",
+        user=None,
+        host=None,
+        path="shopstack/shop",
+        schedule="0 3 * * *",
+        timezone="UTC",
+        required_secrets=["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"],
+    )
+
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    assert config.settings.tls.enabled is True
+    assert config.settings.tls.email == "ops@example.test"
+    assert config.settings.tls.challenge == "http-01"
+    assert config.settings.backup.enabled is True
+    assert config.settings.backup.schedule == "0 3 * * *"
+    assert config.settings.backup.timezone == "UTC"
+    destination = config.settings.backup.destinations[0]
+    assert destination.name == "cloud"
+    assert destination.type == "google-drive"
+    assert destination.remote == "gdrive"
+    assert destination.path == "shopstack/shop"
+    assert {secret.name for secret in config.secrets} >= {
+        "DATABASE_PASSWORD",
+        "ADMIN_PASSWORD",
+        "RESTIC_PASSWORD",
+        "GOOGLE_DRIVE_CREDENTIALS",
+    }

@@ -553,7 +553,22 @@ def build_parser() -> argparse.ArgumentParser:
     backup_subparsers = backup_parser.add_subparsers(dest="backup_command", required=True)
 
     init_parser = backup_subparsers.add_parser("init", help="Initialize a backup repository.")
-    init_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    init_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    init_parser.add_argument("--project", dest="project_id", help="Project identifier.")
+    init_parser.add_argument(
+        "--destination",
+        help="Configured backup destination name to initialize.",
+    )
+    init_parser.add_argument(
+        "--repository",
+        help="Explicit Restic repository URL instead of a configured destination.",
+    )
     init_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
 
     create_parser = backup_subparsers.add_parser("create", help="Create a backup.")
@@ -1783,6 +1798,22 @@ def _run_backup(args: argparse.Namespace) -> int:
         if args.backup_command == "run-scheduled":
             return _run_backup_scheduled(args)
         if args.backup_command in ("init", "verify", "snapshots"):
+            if args.backup_command == "init" and args.repository is None:
+                loaded = _load_single(args.root, args.project_id)
+                repository, destination_name = _resolve_backup_repository(
+                    loaded.config,
+                    args,
+                )
+                engine = _backup_engine_for(
+                    args,
+                    repository,
+                    password=_restic_password(loaded),
+                )
+                engine.init()
+                if destination_name is not None:
+                    print(f"destination: {destination_name}")
+                print(f"initialized repository: {repository}")
+                return 0
             engine = _backup_engine(args)
             if args.backup_command == "init":
                 engine.init()

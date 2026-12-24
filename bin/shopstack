@@ -148,6 +148,7 @@ run_cli() {
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
+            -e SHOPSTACK_HOST_FRAMEWORK_ROOT="$REPO_ROOT" \
             $ENV_FLAGS \
             shopstack:0.1.0 \
             "$@"
@@ -163,6 +164,7 @@ run_cli() {
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
+            -e SHOPSTACK_HOST_FRAMEWORK_ROOT="$REPO_ROOT" \
             $ENV_FLAGS \
             shopstack:0.1.0 \
             "$@"
@@ -184,17 +186,39 @@ needs_nginx_sync() {
     return 1
 }
 
-set +e
-run_cli "$@"
-STATUS=$?
-set -e
-
-if [ "$STATUS" -eq 0 ] && needs_nginx_sync; then
-    if [ "$(id -u)" -eq 0 ]; then
-        "$NGINX_SYNC" "$WORKSPACE_ROOT"
-    else
-        sudo "$NGINX_SYNC" "$WORKSPACE_ROOT"
-    fi
+while :; do
+    set +e
+    run_cli "$@"
     STATUS=$?
-fi
+    set -e
+
+    if [ "$STATUS" -eq 42 ]; then
+        if needs_nginx_sync; then
+            if [ "$(id -u)" -eq 0 ]; then
+                "$NGINX_SYNC" "$WORKSPACE_ROOT"
+            else
+                sudo "$NGINX_SYNC" "$WORKSPACE_ROOT"
+            fi
+            STATUS=$?
+        else
+            STATUS=0
+        fi
+        if [ "$STATUS" -eq 0 ]; then
+            echo "Host synchronization complete; continuing guided setup." >&2
+            set -- menu
+            continue
+        fi
+        break
+    fi
+
+    if [ "$STATUS" -eq 0 ] && needs_nginx_sync; then
+        if [ "$(id -u)" -eq 0 ]; then
+            "$NGINX_SYNC" "$WORKSPACE_ROOT"
+        else
+            sudo "$NGINX_SYNC" "$WORKSPACE_ROOT"
+        fi
+        STATUS=$?
+    fi
+    break
+done
 exit "$STATUS"
