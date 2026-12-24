@@ -14,15 +14,35 @@ INSTALLER="$REPO_ROOT/scripts/install-docker.sh"
 NGINX_INSTALLER="$REPO_ROOT/scripts/install-nginx.sh"
 NGINX_SYNC="$REPO_ROOT/scripts/sync-nginx.sh"
 
-if ! command -v docker >/dev/null 2>&1 \
-    || ! docker compose version >/dev/null 2>&1 \
-    || ! docker info >/dev/null 2>&1; then
-    echo "Docker is missing or not usable; preparing it..." >&2
-    if [ "$(id -u)" -eq 0 ]; then
-        "$INSTALLER"
-    else
-        sudo "$INSTALLER"
+DOCKER_ERROR=""
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    if ! docker info >/dev/null 2>&1; then
+        DOCKER_ERROR=$(docker info 2>&1 >/dev/null || true)
     fi
+else
+    DOCKER_ERROR="missing"
+fi
+
+if [ -n "$DOCKER_ERROR" ]; then
+    case "$DOCKER_ERROR" in
+        *"permission denied"*|*"Permission denied"*)
+            if [ "$(id -u)" -ne 0 ]; then
+                echo "Docker is installed, but this shell does not yet have permission to use the Docker socket." >&2
+                echo "Your user is configured for the docker group; re-login or run 'newgrp docker' to activate it." >&2
+                echo "Using sudo for this invocation." >&2
+            else
+                "$INSTALLER"
+            fi
+            ;;
+        *)
+            echo "Docker is missing or not usable; preparing it..." >&2
+            if [ "$(id -u)" -eq 0 ]; then
+                "$INSTALLER"
+            else
+                sudo "$INSTALLER"
+            fi
+            ;;
+    esac
 fi
 
 if ! command -v nginx >/dev/null 2>&1 \

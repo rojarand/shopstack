@@ -302,3 +302,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Guided new-shop setup now persists `wizard.json` stage state under `.shopstack-state`, exits with code 42 when host nginx sync is required, and the launcher synchronizes nginx and automatically relaunches the menu to continue. After initial apply the wizard guides HTTPS enabling (updates `project.toml` for Let's Encrypt HTTP-01, validates, issues certificate, applies and resyncs), then guides backup configuration (destination type/fields, cron schedule, timezone, required secrets, config update, repository initialization), and finishes with a summary including shop/admin URLs, secret/config/lock paths, TLS/backup status and host maintenance timer commands. Added config edit helpers, `backup init` support for configured destinations/project secrets, launcher framework-root forwarding, and tests for resumed guided setup, config edits and destination-based backup init.
 - **Evidence:** `pytest` (215 passed); `ruff check .`; `ruff format --check .`; `mypy` (104 files); `sh -n bin/shopstack`.
+
+## Launcher docker permission diagnostic
+
+- **Status:** Implemented.
+- **Delivered:** The host launcher now distinguishes a missing Docker installation from a current shell that cannot access the Docker socket (typically a stale login session after being added to the `docker` group). It reports the re-login or `newgrp docker` action and uses `sudo` for that invocation instead of rerunning the Docker installer every time. Updated bootstrap documentation.
+- **Evidence:** Live launcher check from a shell without active docker group membership printed the permission guidance and completed `./bin/shopstack version` with exit 0; `pytest` (215 passed); `ruff check .`; `ruff format --check .`; `mypy` (104 files); `sh -n bin/shopstack`.
