@@ -37,7 +37,7 @@ Writable PrestaShop runtime data is mounted on named volumes so replacing the ap
 - `/var/www/html/upload` - uploaded customer files;
 - `/var/www/html/download` - downloadable product files.
 
-Application code remains in the immutable artifact image. Customisation changes belong in the customisation repository and are applied at build time, not by editing files inside a running container.
+Application code remains in the immutable artifact image. Theme asset cache directories are created and made writable at container start and are treated as regenerable runtime cache. Customisation changes belong in the customisation repository and are applied at build time, not by editing files inside a running container.
 
 ```sh
 ./bin/shopstack build examples/config \

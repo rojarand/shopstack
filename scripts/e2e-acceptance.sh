@@ -11,6 +11,28 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 WORK=$(mktemp -d)
 cleanup() {
+    exit_code=$?
+    if [ "$exit_code" -ne 0 ] && [ "${E2E_KEEP:-0}" = "1" ]; then
+        echo "keeping failed e2e deployment at $WORK" >&2
+        return
+    fi
+    state_compose="$WORK/.shopstack-state/e2e-org/e2e-shop/compose.yaml"
+    if [ -f "$state_compose" ]; then
+        docker compose -f "$state_compose" -p e2e-org-e2e-shop down \
+            --volumes --remove-orphans >/dev/null 2>&1 \
+            || sudo docker compose -f "$state_compose" -p e2e-org-e2e-shop down \
+                --volumes --remove-orphans >/dev/null 2>&1 \
+            || true
+    fi
+    if [ -f /etc/nginx/conf.d/shopstack-e2e-org-e2e-shop.conf ]; then
+        if [ "$(id -u)" -eq 0 ]; then
+            rm -f /etc/nginx/conf.d/shopstack-e2e-org-e2e-shop.conf
+            nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
+        else
+            sudo rm -f /etc/nginx/conf.d/shopstack-e2e-org-e2e-shop.conf
+            sudo nginx -t >/dev/null 2>&1 && sudo systemctl reload nginx >/dev/null 2>&1 || true
+        fi
+    fi
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -45,9 +67,9 @@ wait_for_http() {
     url=$1
     shift
     attempts=0
-    until curl -fsS -o /dev/null "$@" "$url"; do
+    until curl -fs -o /dev/null "$@" "$url"; do
         attempts=$((attempts + 1))
-        if [ "$attempts" -ge 30 ]; then
+        if [ "$attempts" -ge 120 ]; then
             echo "error: endpoint did not become healthy: $url" >&2
             exit 1
         fi

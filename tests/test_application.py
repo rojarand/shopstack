@@ -112,7 +112,7 @@ def test_extract_distribution_flattens_nested_app(tmp_path: Path) -> None:
 
     extract_distribution(release_zip, context)
 
-    assert (context / "index.php").read_text(encoding="utf-8") == "<?php // installer\n"
+    assert (context / "index.php").read_text(encoding="utf-8") == "<?php // app index\n"
     assert (context / "app" / "AppKernel.php").exists()
     assert (context / "Install_PrestaShop.html").exists()
 
@@ -146,6 +146,7 @@ def test_render_entrypoint_script_is_deterministic_and_complete() -> None:
     assert ".shopstack-installed" in first
     assert 'rm -rf "$APP_ROOT/install"' in first
     assert "chown -R www-data:www-data \\\n" in first
+    assert 'mkdir -p "$theme_dir/assets/cache"' in first
 
 
 def test_artifact_image_name_is_deterministic() -> None:

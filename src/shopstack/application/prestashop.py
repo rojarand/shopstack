@@ -30,6 +30,7 @@ def render_artifact_dockerfile(base_image: str) -> str:
         "        '<Directory /var/www/html>' \\\n"
         "        '    AllowOverride All' \\\n"
         "        '</Directory>' \\\n"
+        "        'ServerName localhost' \\\n"
         "        > /etc/apache2/conf-available/shopstack.conf \\\n"
         "    && a2enconf shopstack \\\n"
         "    && rm -rf /var/lib/apt/lists/*\n"
@@ -63,6 +64,12 @@ mkdir -p "$APP_ROOT/var" "$APP_ROOT/img" "$APP_ROOT/upload" \
 chown -R www-data:www-data \
     "$APP_ROOT/var" "$APP_ROOT/img" "$APP_ROOT/upload" \
     "$APP_ROOT/download" "$APP_ROOT/app/config" 2>/dev/null || true
+
+for theme_dir in "$APP_ROOT"/themes/*; do
+    [ -d "$theme_dir" ] || continue
+    mkdir -p "$theme_dir/assets/cache"
+    chown -R www-data:www-data "$theme_dir/assets/cache" 2>/dev/null || true
+done
 
 php -r '
 $host = getenv("DB_HOST") ?: "db";
@@ -130,10 +137,12 @@ exec "$@"
 def extract_distribution(release_zip: Path, context_dir: Path) -> None:
     """Extract a PrestaShop release zip into a flat build context directory.
 
-    PrestaShop publishes a wrapper zip containing an installer ``index.php`` and
-    a nested ``prestashop.zip`` with the actual application. This function flattens
-    the nested application into ``context_dir`` and overlays the installer entry
-    point so the artifact is ready to run without a runtime unzip step.
+    PrestaShop publishes a wrapper zip containing an extraction/installer
+    ``index.php`` and a nested ``prestashop.zip`` with the actual application.
+    This function flattens the nested application into ``context_dir``. The
+    nested application's ``index.php`` front controller is preserved; the outer
+    installer wrapper is only used during extraction and is not copied into the
+    artifact.
     """
     release_dir = release_zip.parent / "release"
     release_dir.mkdir(parents=True, exist_ok=True)
@@ -149,9 +158,6 @@ def extract_distribution(release_zip: Path, context_dir: Path) -> None:
     with zipfile.ZipFile(nested_zip) as archive:
         archive.extractall(context_dir)
 
-    installer = release_dir / "index.php"
-    if installer.exists():
-        shutil.copy2(installer, context_dir / "index.php")
     landing = release_dir / "Install_PrestaShop.html"
     if landing.exists():
         shutil.copy2(landing, context_dir / "Install_PrestaShop.html")
