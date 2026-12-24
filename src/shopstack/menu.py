@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import getpass
 import os
+import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from shopstack.backup import destination_repository_url
 from shopstack.config import ConfigurationError, ResolvedConfiguration, load_configuration
+from shopstack.config.models import IDENTIFIER_PATTERN
 
 
 class MenuApp:
@@ -25,6 +27,8 @@ class MenuApp:
     ) -> None:
         self._runner = runner
         self.root = Path(root)
+        self._workspace_root = self.root.resolve()
+        self._host_workspace_root = os.environ.get("SHOPSTACK_HOST_WORKSPACE_ROOT")
         self._input = input_func
         self._output = output
         self._secret_input = secret_input
@@ -133,6 +137,47 @@ class MenuApp:
             if answer in {"n", "no"}:
                 return False
             self._output("Please answer yes or no.")
+
+    def _resolve_workspace_path(self, raw: str) -> Path | None:
+        path = Path(raw).expanduser()
+        host_root = self._host_workspace_root
+        if path.is_absolute():
+            if host_root:
+                host_root_path = Path(host_root).resolve()
+                try:
+                    relative = path.resolve().relative_to(host_root_path)
+                    return self._workspace_root / relative
+                except ValueError:
+                    pass
+            try:
+                resolved = path.resolve()
+                resolved.relative_to(self._workspace_root)
+                return resolved
+            except ValueError:
+                pass
+        else:
+            return (self._workspace_root / path).resolve()
+        location = (
+            f"The host directory mounted for this session is {host_root}."
+            if host_root
+            else f"This session only exposes {self._workspace_root}."
+        )
+        self._output(f"Path is outside the directory you launched Shopstack from: {raw}")
+        self._output(location)
+        self._output(
+            "Create or cd into the deployment directory on the host, then run the "
+            "Shopstack launcher from there."
+        )
+        return None
+
+    def _ask_identifier(self, label: str, *, default: str | None = None) -> str:
+        while True:
+            value = self._ask(label, default=default)
+            if re.fullmatch(IDENTIFIER_PATTERN, value):
+                return value
+            self._output(
+                "Use lowercase letters, digits and single hyphens only; no dots or spaces."
+            )
 
     def _choose(
         self,
@@ -248,15 +293,21 @@ class MenuApp:
                 "/path/to/shopstack/bin/shopstack menu)."
             )
             return 0
-        root = Path(self._ask("Deployment repository root", default=str(self.root))).expanduser()
-        if not root.is_absolute():
-            root = (Path.cwd() / root).resolve()
+        if self._host_workspace_root:
+            self._output(
+                f"Current host workspace directory: {self._host_workspace_root} "
+                "(use '.' or a relative path inside it)."
+            )
+        root_raw = self._ask("Deployment repository root", default=str(self.root))
+        root = self._resolve_workspace_path(root_raw)
+        if root is None:
+            return 0
         if self._looks_like_framework_repo(root):
             self._output("Cannot set up a new shop inside the Shopstack framework repository.")
             return 0
         self.root = root
         organisation_exists = (root / "organisation.toml").exists()
-        project_id = self._ask("Project id")
+        project_id = self._ask_identifier("Project id")
         project_name = self._ask("Shop name")
         domains_text = self._ask("Shop domains (comma-separated)")
         domains = [item.strip() for item in domains_text.split(",") if item.strip()]
@@ -275,7 +326,7 @@ class MenuApp:
             argv.extend(
                 [
                     "--organisation",
-                    self._ask("Organisation id"),
+                    self._ask_identifier("Organisation id"),
                     "--organisation-name",
                     self._ask("Organisation name"),
                 ]
@@ -671,10 +722,12 @@ class MenuApp:
 
     def _change_root(self) -> int:
         self._output(f"Current deployment repository root: {self.root}")
+        if self._host_workspace_root:
+            self._output(f"Current host workspace directory: {self._host_workspace_root}")
         value = self._ask("Deployment repository root", default=str(self.root))
-        path = Path(value).expanduser()
-        if not path.is_absolute():
-            path = (Path.cwd() / path).resolve()
+        path = self._resolve_workspace_path(value)
+        if path is None:
+            return 0
         if not path.is_dir():
             self._output(f"Directory does not exist: {path}")
             return 0

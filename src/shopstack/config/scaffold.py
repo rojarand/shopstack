@@ -84,7 +84,6 @@ def init_project(
     identity flags. Existing target files are never overwritten.
     """
     root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
     org_path = root / "organisation.toml"
     created_org = False
 
@@ -163,6 +162,17 @@ def init_project(
         raise _validation_error(project_path, exc) from exc
 
     try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        reason = exc.strerror or exc.__class__.__name__
+        raise ConfigurationError(
+            Diagnostic(
+                source=root,
+                message=f"cannot create deployment repository root: {reason}",
+            )
+        ) from exc
+
+    try:
         if created_org:
             org_path.write_text(_organisation_text(org_config), encoding="utf-8")
         project_dir.mkdir(parents=True)
@@ -175,9 +185,20 @@ def init_project(
             encoding="utf-8",
         )
         load_configuration(root, project_id=project_id)
-    except Exception:
+    except ConfigurationError:
         shutil.rmtree(project_dir, ignore_errors=True)
         if created_org:
             org_path.unlink(missing_ok=True)
         raise
+    except OSError as exc:
+        shutil.rmtree(project_dir, ignore_errors=True)
+        if created_org:
+            org_path.unlink(missing_ok=True)
+        reason = exc.strerror or exc.__class__.__name__
+        raise ConfigurationError(
+            Diagnostic(
+                source=root,
+                message=f"cannot write project configuration: {reason}",
+            )
+        ) from exc
     return org_path, project_path

@@ -272,3 +272,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** The interactive menu detects the Shopstack framework repository from its `src/shopstack`, `pyproject.toml` and `compose.yaml` markers, warns on startup, and refuses to run the new-shop wizard there with instructions to launch from a separate deployment directory. Updated menu documentation.
 - **Evidence:** `pytest` (204 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files).
+
+## Menu workspace and identifier safeguards
+
+- **Status:** Implemented.
+- **Delivered:** Menu path resolution now maps host paths under the mounted workspace directory into the container workspace and rejects paths outside it with actionable guidance and no traceback; the launcher forwards `SHOPSTACK_HOST_WORKSPACE_ROOT` for this purpose. `shopstack init` now validates identifiers and configuration before creating directories and reports root creation or write errors as clean configuration diagnostics. Menu prompts validate organisation and project identifiers before calling `init`. Added tests for outside-workspace rejection, host path mapping, invalid identifier rejection without directory creation and clean root creation errors.
+- **Evidence:** `pytest` (208 passed); `ruff check .`; `ruff format --check .`; `mypy` (101 files).

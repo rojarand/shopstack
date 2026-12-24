@@ -174,3 +174,63 @@ def test_init_rejects_invalid_domain_without_leaving_partial_files(
     )
     assert "error:" in capsys.readouterr().err
     assert not (root / "projects" / "shop").exists()
+
+
+def test_init_rejects_invalid_identifier_without_creating_root(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "new-root"
+
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--organisation",
+                "org",
+                "--organisation-name",
+                "Example Organisation",
+                "--project",
+                "bad.project",
+                "--name",
+                "Example Shop",
+                "--domain",
+                "shop.example.com",
+            ]
+        )
+        == 1
+    )
+    assert "error:" in capsys.readouterr().err
+    assert not root.exists()
+
+
+def test_init_reports_root_creation_error_cleanly(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+
+    assert (
+        main(
+            [
+                "init",
+                str(blocker),
+                "--organisation",
+                "org",
+                "--organisation-name",
+                "Example Organisation",
+                "--project",
+                "shop",
+                "--name",
+                "Example Shop",
+                "--domain",
+                "shop.example.com",
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert "cannot create deployment repository root" in captured.err
+    assert "Traceback" not in captured.err

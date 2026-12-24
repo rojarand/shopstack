@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import pytest
+
 from shopstack.config import load_configuration
 from shopstack.menu import MenuApp
 from shopstack.versioning import resolve_lock, write_lock
@@ -180,3 +182,74 @@ def test_menu_warns_and_blocks_new_shop_in_framework_repository(tmp_path: Path) 
     assert "looks like the Shopstack framework repository" in rendered
     assert "Cannot set up a new shop inside the Shopstack framework repository" in rendered
     assert calls == []
+
+
+def test_menu_rejects_host_path_outside_workspace_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("SHOPSTACK_HOST_WORKSPACE_ROOT", str(workspace))
+    output: list[str] = []
+    calls: list[list[str]] = []
+    inputs = iter(["1", "/home/other/shop", "9"])
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=workspace,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    rendered = "\n".join(output)
+    assert "Path is outside the directory you launched Shopstack from" in rendered
+    assert calls == []
+
+
+def test_menu_maps_host_path_under_workspace_root(tmp_path: Path) -> None:
+    from shopstack.cli import main
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    output: list[str] = []
+    calls: list[list[str]] = []
+    target_host_path = workspace / "new-shop"
+    input_values = iter(
+        [
+            "1",  # Set up a new shop
+            str(target_host_path),  # host path under mounted workspace
+            "new-shop",  # project id
+            "New Shop",  # shop name
+            "new.example.test",  # domains
+            "org",  # organisation id
+            "Example Organisation",  # organisation name
+            "n",  # do not create secrets.env
+            "9",  # Exit
+        ]
+    )
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        if argv[0] == "init":
+            return main(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=workspace,
+        input_func=lambda _prompt: next(input_values),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert (target_host_path / "projects" / "new-shop" / "project.toml").is_file()
+    assert calls[0][0] == "init"
+    assert calls[0][1] == str(target_host_path)
