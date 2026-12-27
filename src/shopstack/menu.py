@@ -699,7 +699,14 @@ class MenuApp:
         os.chmod(secrets_path, 0o600)
         return True
 
-    def _guided_enable_tls(self, config: ResolvedConfiguration) -> bool:
+    def _guided_enable_tls(self, config: ResolvedConfiguration) -> bool | None:
+        """Run the guided HTTPS step.
+
+        Returns True when changes were staged and the menu must exit for host nginx
+        synchronization, False when the step was intentionally skipped, and None when
+        setup failed. A failure must not fall through to backup configuration with TLS
+        enabled but unapplied.
+        """
         self._step(
             1,
             3,
@@ -707,41 +714,65 @@ class MenuApp:
             "The shop is currently reachable over HTTP. Let's Encrypt can issue a "
             "certificate using an HTTP-01 challenge served by host nginx.",
         )
+        project_path = self.root / "projects" / config.project_id / "project.toml"
+        original_text = project_path.read_text(encoding="utf-8")
+        config_changed = False
+        state_dir = self.root / ".shopstack-state"
+        cert_path = state_dir / config.organisation_id / config.project_id / "tls" / "cert.pem"
+        key_path = cert_path.with_name("private_key.pem")
         if config.settings.tls.enabled:
             self._output("HTTPS is already enabled in project configuration.")
-            return False
-        if not self._confirm("Enable HTTPS now using Let's Encrypt?", default=True):
-            self._output("Skipped HTTPS for now; the shop remains HTTP-only.")
-            return False
-        default_email = f"admin@{config.domains[0]}"
-        while True:
-            email = self._ask("TLS contact email", default=default_email)
-            if re.fullmatch(EMAIL_PATTERN, email) is not None:
-                break
-            self._output("Enter a valid email address, for example admin@example.com.")
-        try:
-            enable_tls(self.root, config.project_id, email=email)
-        except ConfigurationError as exc:
-            self._output(f"error: {exc}")
-            return False
-        updated = self._project_config(config.project_id)
-        if updated is None:
-            return False
-        config = updated
-        self._active_config = config
-        self._output(f"Updated {self.root / 'projects' / config.project_id / 'project.toml'}.")
+            if cert_path.is_file() and key_path.is_file():
+                return False
+            self._output("No issued certificate is present yet; continuing HTTPS setup.")
+        else:
+            if not self._confirm("Enable HTTPS now using Let's Encrypt?", default=True):
+                self._output("Skipped HTTPS for now; the shop remains HTTP-only.")
+                return False
+            default_email = f"admin@{config.domains[0]}"
+            while True:
+                email = self._ask("TLS contact email", default=default_email)
+                if re.fullmatch(EMAIL_PATTERN, email) is not None:
+                    break
+                self._output("Enter a valid email address, for example admin@example.com.")
+            try:
+                enable_tls(self.root, config.project_id, email=email)
+            except ConfigurationError as exc:
+                self._output(f"error: {exc}")
+                return None
+            config_changed = True
+            updated = self._project_config(config.project_id)
+            if updated is None:
+                project_path.write_text(original_text, encoding="utf-8")
+                return None
+            config = updated
+            self._active_config = config
+            self._output(f"Updated {self.root / 'projects' / config.project_id / 'project.toml'}.")
+
+        def fail() -> None:
+            if config_changed:
+                project_path.write_text(original_text, encoding="utf-8")
+                restored = self._project_config(config.project_id)
+                if restored is not None:
+                    self._active_config = restored
+
         validate_argv = ["validate", str(self.root), "--project", config.project_id]
         secrets_path = self.root / "projects" / config.project_id / "secrets.env"
         if secrets_path.exists():
             validate_argv.append("--require-secrets")
         if not self._run(validate_argv):
-            return False
-        if not self._run(["tls", "issue", str(self.root), "--project", config.project_id]):
-            return False
+            fail()
+            return None
+        if (not cert_path.is_file() or not key_path.is_file()) and not self._run(
+            ["tls", "issue", str(self.root), "--project", config.project_id]
+        ):
+            fail()
+            return None
         lock_path = self.root / "locks" / f"{config.project_id}.lock.json"
         if not lock_path.is_file():
             self._output(f"Lock file is missing: {lock_path}")
-            return False
+            fail()
+            return None
         if not self._run(
             [
                 "apply",
@@ -752,7 +783,8 @@ class MenuApp:
                 str(lock_path),
             ]
         ):
-            return False
+            fail()
+            return None
         self._output(
             "HTTPS configuration staged. Exit the menu to synchronize nginx; "
             "guided setup continues automatically."
@@ -984,7 +1016,16 @@ class MenuApp:
         )
         stage = state.get("stage")
         if stage == "after_apply":
-            if self._guided_enable_tls(config):
+            tls_result = self._guided_enable_tls(config)
+            if tls_result is True:
+                return
+            if tls_result is None:
+                current = self._project_config(project_id) or config
+                self._save_wizard_state("after_apply", current)
+                self._output(
+                    "HTTPS setup did not complete. Guided setup paused; fix the error "
+                    "above and run the menu again to resume."
+                )
                 return
             refreshed = self._project_config(project_id) or config
             self._guided_backup_and_finish(refreshed)

@@ -446,6 +446,10 @@ def test_menu_resumes_guided_setup_after_host_sync(tmp_path: Path) -> None:
     secrets_path.chmod(0o600)
     wizard_dir = tmp_path / ".shopstack-state"
     wizard_dir.mkdir(parents=True)
+    tls_dir = wizard_dir / "org" / "shop" / "tls"
+    tls_dir.mkdir(parents=True)
+    (tls_dir / "cert.pem").write_text("certificate\n", encoding="utf-8")
+    (tls_dir / "private_key.pem").write_text("key\n", encoding="utf-8")
     (wizard_dir / "wizard.json").write_text(
         '{"stage": "after_apply", "organisation_id": "org", "project_id": "shop"}\n',
         encoding="utf-8",
@@ -500,6 +504,89 @@ def test_guided_tls_rejects_invalid_email_and_reprompts(tmp_path: Path) -> None:
     updated = load_configuration(tmp_path, project_id="shop")[0].config
     assert updated.settings.tls.enabled is True
     assert updated.settings.tls.email == "ops@example.test"
+
+
+def test_guided_tls_failure_rolls_back_config_and_returns_none(tmp_path: Path) -> None:
+    from shopstack.config import init_project
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    (tmp_path / "locks").mkdir()
+    (tmp_path / "locks" / "shop.lock.json").write_text("{}\n", encoding="utf-8")
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    original = project_path.read_text(encoding="utf-8")
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    calls: list[list[str]] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        if list(argv[:2]) == ["tls", "issue"]:
+            return 1
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=_scripted(["", "ops@example.test"]),
+        output=lambda _line: None,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app._guided_enable_tls(config) is None
+
+    assert project_path.read_text(encoding="utf-8") == original
+    assert load_configuration(tmp_path, project_id="shop")[0].config.settings.tls.enabled is False
+    assert any(call[:2] == ["tls", "issue"] for call in calls)
+
+
+def test_guided_setup_pauses_on_tls_failure_without_configuring_backups(
+    tmp_path: Path,
+) -> None:
+    from shopstack.config import init_project
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    (tmp_path / "locks").mkdir()
+    (tmp_path / "locks" / "shop.lock.json").write_text("{}\n", encoding="utf-8")
+    wizard_dir = tmp_path / ".shopstack-state"
+    wizard_dir.mkdir(parents=True)
+    (wizard_dir / "wizard.json").write_text(
+        '{"stage": "after_apply", "organisation_id": "org", "project_id": "shop"}\n',
+        encoding="utf-8",
+    )
+    output: list[str] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        if list(argv[:2]) == ["tls", "issue"]:
+            return 1
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=_scripted(["", "ops@example.test", "10"]),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+
+    rendered = "\n".join(output)
+    assert "HTTPS setup did not complete" in rendered
+    assert "Step 2/3: Configure backups" not in rendered
+    assert (wizard_dir / "wizard.json").is_file()
 
 
 def test_menu_explains_backup_secret_locations_and_sftp_instructions(
