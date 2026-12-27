@@ -666,6 +666,8 @@ class MenuApp:
         self,
         config: ResolvedConfiguration,
         names: list[str],
+        *,
+        force: set[str] | None = None,
     ) -> bool:
         project_dir = self.root / "projects" / config.project_id
         secrets_path = project_dir / "secrets.env"
@@ -677,11 +679,12 @@ class MenuApp:
             if "=" in line and not line.lstrip().startswith("#"):
                 existing[line.split("=", 1)[0].strip()] = index
         purposes = {secret.name: secret.purpose for secret in config.secrets}
+        forced = force or set()
         for name in names:
             current = ""
             if name in existing:
                 current = lines[existing[name]].split("=", 1)[1].strip()
-            if current:
+            if current and name not in forced:
                 continue
             value = self._prompt_secret_value(
                 name,
@@ -757,88 +760,136 @@ class MenuApp:
         self,
         config: ResolvedConfiguration,
     ) -> ResolvedConfiguration | None:
-        self._output("Choose backup destination type:")
-        self._output("  1. sftp (remote Linux host over SSH)")
-        self._output("  2. google-drive (Google Drive through rclone)")
+        previous_type: str | None = None
+        previous: dict[str, str] = {}
+        force_secrets: set[str] = set()
         while True:
-            choice = self._ask("Destination type", default="1")
-            if choice in {"1", "sftp"}:
-                destination_type = "sftp"
-                default_name = "remote-sftp"
-                break
-            if choice in {"2", "google-drive", "google"}:
-                destination_type = "google-drive"
-                default_name = "google-drive"
-                break
-            self._output("Enter 1 or 2.")
-        name = self._ask_identifier("Destination name", default=default_name)
-        remote: str | None = None
-        user: str | None = None
-        host: str | None = None
-        if destination_type == "sftp":
-            user = self._ask("SFTP user", default="backup")
-            host = self._ask("SFTP host")
-            path = self._ask(
-                "SFTP backup path",
-                default=f"/srv/backups/{config.project_id}",
+            self._output("Choose backup destination type:")
+            self._output("  1. sftp (remote Linux host over SSH)")
+            self._output("  2. google-drive (Google Drive through rclone)")
+            default_choice = "2" if previous_type == "google-drive" else "1"
+            while True:
+                choice = self._ask("Destination type", default=default_choice)
+                if choice in {"1", "sftp"}:
+                    destination_type = "sftp"
+                    default_name = "remote-sftp"
+                    break
+                if choice in {"2", "google-drive", "google"}:
+                    destination_type = "google-drive"
+                    default_name = "google-drive"
+                    break
+                self._output("Enter 1 or 2.")
+            previous_type = destination_type
+            name = self._ask_identifier(
+                "Destination name",
+                default=previous.get("name", default_name),
             )
-            required_secrets = ["RESTIC_PASSWORD", "BACKUP_SFTP_PRIVATE_KEY"]
-        else:
-            remote = self._ask("rclone remote name", default="gdrive")
-            path = self._ask("Google Drive backup path", default=f"shopstack/{config.project_id}")
-            required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
-        schedule = self._ask("Backup cron schedule", default="0 2 * * *")
-        timezone = self._ask("Backup timezone", default="UTC")
-        try:
-            configure_backup(
-                self.root,
-                config.project_id,
-                destination_name=name,
-                destination_type=destination_type,
-                remote=remote,
-                user=user,
-                host=host,
-                path=path,
-                schedule=schedule,
-                timezone=timezone,
-                required_secrets=required_secrets,
+            remote: str | None = None
+            user: str | None = None
+            host: str | None = None
+            if destination_type == "sftp":
+                user = self._ask("SFTP user", default=previous.get("user", "backup"))
+                host = self._ask("SFTP host", default=previous.get("host"))
+                path = self._ask(
+                    "SFTP backup path",
+                    default=previous.get("path", f"/srv/backups/{config.project_id}"),
+                )
+                required_secrets = ["RESTIC_PASSWORD", "BACKUP_SFTP_PRIVATE_KEY"]
+            else:
+                remote = self._ask(
+                    "rclone remote name",
+                    default=previous.get("remote", "gdrive"),
+                )
+                path = self._ask(
+                    "Google Drive backup path",
+                    default=previous.get("path", f"shopstack/{config.project_id}"),
+                )
+                required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
+            schedule = self._ask(
+                "Backup cron schedule",
+                default=previous.get("schedule", "0 2 * * *"),
             )
-        except ConfigurationError as exc:
-            self._output(f"error: {exc}")
-            return None
-        self._ensure_named_secrets(config, required_secrets)
-        updated = self._project_config(config.project_id)
-        if updated is None:
-            return None
-        self._active_config = updated
-        if not self._run(
-            [
-                "validate",
-                str(self.root),
-                "--project",
-                updated.project_id,
-                "--require-secrets",
-            ]
-        ):
-            return updated
-        if self._run(
-            [
-                "backup",
-                "init",
-                str(self.root),
-                "--project",
-                updated.project_id,
-                "--destination",
-                name,
-            ]
-        ):
-            self._output(f"Backup repository initialized for destination '{name}'.")
-        else:
+            timezone = self._ask(
+                "Backup timezone",
+                default=previous.get("timezone", "UTC"),
+            )
+            previous = {
+                "name": name,
+                "path": path,
+                "schedule": schedule,
+                "timezone": timezone,
+            }
+            if remote is not None:
+                previous["remote"] = remote
+            if user is not None:
+                previous["user"] = user
+            if host is not None:
+                previous["host"] = host
+            try:
+                configure_backup(
+                    self.root,
+                    config.project_id,
+                    destination_name=name,
+                    destination_type=destination_type,
+                    remote=remote,
+                    user=user,
+                    host=host,
+                    path=path,
+                    schedule=schedule,
+                    timezone=timezone,
+                    required_secrets=required_secrets,
+                )
+            except ConfigurationError as exc:
+                self._output(f"error: {exc}")
+                return None
+            self._ensure_named_secrets(config, required_secrets, force=force_secrets)
+            force_secrets = set()
+            updated = self._project_config(config.project_id)
+            if updated is None:
+                return None
+            self._active_config = updated
+            if not self._run(
+                [
+                    "validate",
+                    str(self.root),
+                    "--project",
+                    updated.project_id,
+                    "--require-secrets",
+                ]
+            ):
+                self._output("Correct the backup settings and try again.")
+                continue
+            if self._run(
+                [
+                    "backup",
+                    "init",
+                    str(self.root),
+                    "--project",
+                    updated.project_id,
+                    "--destination",
+                    name,
+                ]
+            ):
+                self._output(f"Backup repository initialized for destination '{name}'.")
+                return updated
             self._output(
-                "Backup configuration saved, but repository initialization failed. "
-                "Check destination credentials and run `shopstack backup init` later."
+                "Backup repository initialization failed. Check the SFTP/rclone destination "
+                "settings and credentials."
             )
-        return updated
+            if not self._confirm(
+                "Retry backup configuration with corrected values?",
+                default=True,
+            ):
+                self._output(
+                    "Backup configuration saved, but repository initialization failed. "
+                    "Check destination credentials and run `shopstack backup init` later."
+                )
+                return updated
+            force_secrets = {
+                secret_name
+                for secret_name in required_secrets
+                if secret_name in {"BACKUP_SFTP_PRIVATE_KEY", "GOOGLE_DRIVE_CREDENTIALS"}
+            }
 
     def _guided_backup_and_finish(self, config: ResolvedConfiguration) -> None:
         self._step(

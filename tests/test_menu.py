@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -489,3 +490,141 @@ def test_menu_explains_backup_secret_locations_and_sftp_instructions(
     assert "base64 -w0 ~/.ssh/shopstack_backup_ed25519" in rendered
     assert "/opt/shopstack/BACKUP.md" in rendered
     assert "SFTP SSH key" in rendered
+
+
+def test_guided_backup_configuration_retries_until_sftp_repository_initializes(
+    tmp_path: Path,
+) -> None:
+    from shopstack.config import init_project
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    bad_key = base64.b64encode(
+        b"-----BEGIN OPENSSH PRIVATE KEY-----\nBAD\n-----END OPENSSH PRIVATE KEY-----\n"
+    ).decode("ascii")
+    good_key = base64.b64encode(
+        b"-----BEGIN OPENSSH PRIVATE KEY-----\nGOOD\n-----END OPENSSH PRIVATE KEY-----\n"
+    ).decode("ascii")
+    calls: list[list[str]] = []
+    init_attempts = 0
+    output: list[str] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        nonlocal init_attempts
+        calls.append(list(argv))
+        if list(argv[:2]) == ["backup", "init"]:
+            init_attempts += 1
+            return 1 if init_attempts == 1 else 0
+        return 0
+
+    inputs = iter(
+        [
+            "1",  # destination type: sftp
+            "",  # destination name default
+            "",  # SFTP user default
+            "wrong.example.test",  # SFTP host
+            "",  # SFTP path default
+            "",  # schedule default
+            "",  # timezone default
+            "",  # generate RESTIC_PASSWORD: yes
+            "y",  # retry after failed repository initialization
+            "",  # destination type default: sftp
+            "",  # destination name default
+            "",  # SFTP user default
+            "backup.example.test",  # corrected SFTP host
+            "",  # SFTP path default
+            "",  # schedule default
+            "",  # timezone default
+        ]
+    )
+    secrets = iter([bad_key, good_key])
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: next(secrets),
+    )
+
+    updated = app._guided_configure_backup(config)
+
+    assert updated is not None
+    assert init_attempts == 2
+    rendered = "\n".join(output)
+    assert "Backup repository initialization failed." in rendered
+    assert "Retry backup configuration with corrected values?" in rendered
+    assert "Backup repository initialized for destination 'remote-sftp'." in rendered
+    assert [call[:2] for call in calls] == [
+        ["validate", str(tmp_path)],
+        ["backup", "init"],
+        ["validate", str(tmp_path)],
+        ["backup", "init"],
+    ]
+    project_text = (tmp_path / "projects" / "shop" / "project.toml").read_text(encoding="utf-8")
+    assert 'host = "backup.example.test"' in project_text
+    secrets_text = (tmp_path / "projects" / "shop" / "secrets.env").read_text(encoding="utf-8")
+    assert f"BACKUP_SFTP_PRIVATE_KEY={good_key}" in secrets_text
+    assert bad_key not in secrets_text
+
+
+def test_guided_backup_configuration_can_stop_after_failed_repository_initialization(
+    tmp_path: Path,
+) -> None:
+    from shopstack.config import init_project
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    key = base64.b64encode(
+        b"-----BEGIN OPENSSH PRIVATE KEY-----\nFAKE\n-----END OPENSSH PRIVATE KEY-----\n"
+    ).decode("ascii")
+    calls: list[list[str]] = []
+    output: list[str] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 1 if list(argv[:2]) == ["backup", "init"] else 0
+
+    inputs = iter(
+        [
+            "1",  # destination type: sftp
+            "",  # destination name default
+            "",  # SFTP user default
+            "backup.example.test",  # SFTP host
+            "",  # SFTP path default
+            "",  # schedule default
+            "",  # timezone default
+            "",  # generate RESTIC_PASSWORD: yes
+            "n",  # do not retry
+        ]
+    )
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: key,
+    )
+
+    updated = app._guided_configure_backup(config)
+
+    assert updated is not None
+    assert [call[:2] for call in calls] == [
+        ["validate", str(tmp_path)],
+        ["backup", "init"],
+    ]
+    rendered = "\n".join(output)
+    assert "Backup configuration saved, but repository initialization failed." in rendered
