@@ -38,7 +38,7 @@ After an apply or TLS issue/renew, the menu explains that host nginx changes are
 
 Guided setup continues after the initial deployment. When the menu exits to synchronize host nginx, the launcher automatically resumes the menu with the next guided stage. The wizard then offers to enable HTTPS through Let's Encrypt HTTP-01, guides backup destination and schedule configuration, initializes the configured backup repository, and finishes with a summary of shop/admin addresses, configuration paths, TLS/backup status and host maintenance timer commands. Choosing to decline a step records that it was skipped and still lets the remaining steps continue.
 
-The menu also includes `Clean up a shop deployment`, which requires typing the project id to confirm full removal of runtime resources, image, ingress route, state, project configuration and lock. Cleanup plan and command details are documented in [Destroying a deployment](INFRASTRUCTURE.md#destroying-a-deployment). After cleanup the menu prompts to exit so the host launcher removes the nginx route and reloads nginx.
+The menu also includes `Clean up a shop deployment`, which requires typing the project id to confirm full removal of runtime resources, image, ingress route, state, project configuration and lock. Cleanup does not read or require project secrets or valid project configuration, and tolerates missing lock, state, image or Compose files so a broken deployment can still be removed. Cleanup plan and command details are documented in [Destroying a deployment](INFRASTRUCTURE.md#destroying-a-deployment). After cleanup the menu prompts to exit so the host launcher removes the nginx route and reloads nginx.
 
 ## 2. New shop runbook
 

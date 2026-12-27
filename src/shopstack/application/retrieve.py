@@ -12,8 +12,23 @@ from typing import Any
 from shopstack.application.errors import ChecksumError, RetrievalError
 
 UrlOpener = Callable[..., Any]
+DownloadProgress = Callable[[int, int | None], None]
 
 _CHUNK_SIZE = 65536
+
+
+def _content_length(response: Any) -> int | None:
+    headers = getattr(response, "headers", None)
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    value = headers.get("Content-Length")
+    if value is None:
+        return None
+    try:
+        length = int(value)
+    except (TypeError, ValueError):
+        return None
+    return length if length > 0 else None
 
 
 def sha256_file(path: Path) -> str:
@@ -37,13 +52,21 @@ def download(
     dest: Path,
     *,
     urlopen: UrlOpener = urllib.request.urlopen,
+    progress: DownloadProgress | None = None,
 ) -> None:
     """Download ``url`` to ``dest`` without holding the whole file in memory."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:
         with urlopen(url, timeout=120.0) as response, dest.open("wb") as out:
+            total = _content_length(response)
+            downloaded = 0
+            if progress is not None:
+                progress(downloaded, total)
             while chunk := response.read(_CHUNK_SIZE):
                 out.write(chunk)
+                downloaded += len(chunk)
+                if progress is not None:
+                    progress(downloaded, total)
     except (OSError, urllib.error.URLError) as exc:
         raise RetrievalError(f"cannot download {url}: {exc}") from exc
 
@@ -54,8 +77,9 @@ def retrieve_archive(
     dest: Path,
     *,
     urlopen: UrlOpener = urllib.request.urlopen,
+    progress: DownloadProgress | None = None,
 ) -> Path:
     """Download and verify an upstream distribution archive."""
-    download(url, dest, urlopen=urlopen)
+    download(url, dest, urlopen=urlopen, progress=progress)
     verify_sha256(dest, sha256)
     return dest

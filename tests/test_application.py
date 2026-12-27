@@ -250,3 +250,58 @@ def test_render_entrypoint_script_has_valid_shell_syntax(tmp_path: Path) -> None
     result = subprocess.run(["sh", "-n", str(script)], check=False, capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
+
+
+def test_retrieve_archive_reports_download_progress(tmp_path: Path) -> None:
+    data = b"x" * 200_000
+    digest = "sha256:" + hashlib.sha256(data).hexdigest()
+
+    class _Response(_FakeResponse):
+        def __init__(self, data: bytes) -> None:
+            super().__init__(data)
+            self.headers = {"Content-Length": str(len(data))}
+
+    updates: list[tuple[int, int | None]] = []
+    retrieve_archive(
+        "https://example.com/a.zip",
+        digest,
+        tmp_path / "release.zip",
+        urlopen=lambda url, timeout: _Response(data),
+        progress=lambda downloaded, total: updates.append((downloaded, total)),
+    )
+
+    assert updates[0] == (0, len(data))
+    assert updates[-1] == (len(data), len(data))
+    assert all(total == len(data) for _, total in updates)
+
+
+def test_build_artifact_reports_monotonic_progress(tmp_path: Path) -> None:
+    release_bytes = _release_zip_bytes(tmp_path)
+    digest = "sha256:" + hashlib.sha256(release_bytes).hexdigest()
+
+    def runner(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        if "inspect" in argv:
+            return subprocess.CompletedProcess([], 0, "sha256:" + "b" * 64, "")
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    updates: list[tuple[int, str]] = []
+    build_artifact(
+        application_type="prestashop",
+        organisation_id="org",
+        project_id="shop",
+        version="8.2.0",
+        upstream_url="https://example.com/prestashop.zip",
+        upstream_sha256=digest,
+        base_image="php:8.2@sha256:" + "a" * 64,
+        shopstack_version="0.1.0",
+        build_dir=tmp_path / "build",
+        runner=runner,
+        urlopen=lambda url, timeout: _FakeResponse(release_bytes),
+        progress=lambda percent, message: updates.append((percent, message)),
+    )
+
+    percents = [percent for percent, _ in updates]
+    assert percents == sorted(percents)
+    assert updates[0] == (0, "retrieve archive")
+    assert (50, "build image") in updates
+    assert updates[-1] == (98, "artifact image built")

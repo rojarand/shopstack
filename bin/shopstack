@@ -145,6 +145,8 @@ for name in \
 done
 
 DOCKER_GID=$(getent group docker 2>/dev/null | cut -d: -f3 || true)
+HOST_UID=$(id -u)
+HOST_GID=$(id -g)
 GROUP_ADD=""
 if [ -n "$DOCKER_GID" ]; then
     GROUP_ADD="--group-add $DOCKER_GID"
@@ -159,7 +161,7 @@ run_cli() {
     # shellcheck disable=SC2086
     if [ "$USE_SUDO" -eq 1 ]; then
         sudo docker run --rm \
-            --user "$(id -u):$(id -g)" \
+            --user 0:0 \
             $INTERACTIVE_FLAGS \
             $GROUP_ADD \
             -v /var/run/docker.sock:/var/run/docker.sock \
@@ -167,6 +169,8 @@ run_cli() {
             -v /var/www/shopstack-acme:/var/www/shopstack-acme \
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
+            -e SHOPSTACK_HOST_UID="$HOST_UID" \
+            -e SHOPSTACK_HOST_GID="$HOST_GID" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
             -e SHOPSTACK_HOST_FRAMEWORK_ROOT="$REPO_ROOT" \
             $ENV_FLAGS \
@@ -175,7 +179,7 @@ run_cli() {
     else
         # shellcheck disable=SC2086
         docker run --rm \
-            --user "$(id -u):$(id -g)" \
+            --user 0:0 \
             $INTERACTIVE_FLAGS \
             $GROUP_ADD \
             -v /var/run/docker.sock:/var/run/docker.sock \
@@ -183,6 +187,8 @@ run_cli() {
             -v /var/www/shopstack-acme:/var/www/shopstack-acme \
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
+            -e SHOPSTACK_HOST_UID="$HOST_UID" \
+            -e SHOPSTACK_HOST_GID="$HOST_GID" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
             -e SHOPSTACK_HOST_FRAMEWORK_ROOT="$REPO_ROOT" \
             $ENV_FLAGS \

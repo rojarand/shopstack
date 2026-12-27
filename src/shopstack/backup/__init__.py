@@ -22,6 +22,12 @@ from shopstack.backup.models import (
     SnapshotInfo,
 )
 from shopstack.backup.service import BackupService, RestoreService
+from shopstack.backup.sftp import (
+    SftpKeyMaterial,
+    decode_sftp_private_key,
+    materialize_sftp_private_key,
+    sftp_key_material,
+)
 
 __all__ = [
     "BackupEngine",
@@ -35,14 +41,18 @@ __all__ = [
     "RestorePlan",
     "RestoreProvenance",
     "RestoreService",
+    "SftpKeyMaterial",
     "SnapshotInfo",
     "VerifyError",
     "build_manifest",
     "compose_exec_argv",
     "database_dump_command",
+    "decode_sftp_private_key",
     "destination_repository_url",
     "load_manifest",
+    "materialize_sftp_private_key",
     "repository_url",
     "serialize_manifest",
+    "sftp_key_material",
     "write_manifest",
 ]

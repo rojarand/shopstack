@@ -47,11 +47,13 @@ class ResticEngine:
         *,
         restic_bin: str = "restic",
         password: str | None = None,
+        options: Sequence[str] = (),
         runner: Runner = _subprocess_runner,
     ) -> None:
         self.repository = repository
         self.restic_bin = restic_bin
         self.password = password
+        self.options = list(options)
         self._runner = runner
 
     def _env(self) -> dict[str, str]:
@@ -61,7 +63,10 @@ class ResticEngine:
         return env
 
     def _restic(self, *args: str) -> CompletedProcess:
-        return self._runner([self.restic_bin, "-r", self.repository, *args], self._env())
+        return self._runner(
+            [self.restic_bin, "-r", self.repository, *self.options, *args],
+            self._env(),
+        )
 
     def init(self) -> None:
         result = self._restic("init")

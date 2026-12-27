@@ -23,6 +23,14 @@ Resolution selects a compatible stable release and copies the verified archive c
 6. build the immutable artifact image;
 7. record build provenance.
 
+Build progress is reported to standard error as a percentage with the current
+stage: an in-place progress bar on interactive terminals, or plain progress
+lines when output is redirected or running in CI. Download progress uses the
+upstream `Content-Length` when available, and Docker BuildKit steps advance the
+build percentage as each instruction completes. Final artifact, digest and
+provenance output remains on standard output, so existing scripts are
+unaffected.
+
 The artifact image name is deterministic: `shopstack-app-<organisation>-<project>:<application-version>`. The rendered infrastructure uses this image for the application service, so the deployed application runtime is the built artifact rather than the raw PHP runtime.
 
 ## Runtime configuration and data

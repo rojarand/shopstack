@@ -329,6 +329,86 @@ def test_menu_cleanup_requires_project_id_and_delegates_destroy(tmp_path: Path) 
     assert "Host nginx route removal is staged" in rendered
 
 
+def test_menu_cleanup_ignores_missing_secrets(tmp_path: Path) -> None:
+    write_config(tmp_path)
+    project_toml = tmp_path / "projects" / "shop" / "project.toml"
+    project_toml.write_text(
+        project_toml.read_text(encoding="utf-8")
+        + '\n[[secrets]]\nname = "DATABASE_PASSWORD"\npurpose = "Database password"\n'
+        + '\n[[secrets]]\nname = "RESTIC_PASSWORD"\npurpose = "Backup password"\n',
+        encoding="utf-8",
+    )
+    secrets_file = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_file.write_text("DATABASE_PASSWORD=value\n", encoding="utf-8")
+    secrets_file.chmod(0o600)
+    calls: list[list[str]] = []
+    output: list[str] = []
+    inputs = iter(
+        [
+            "9",  # Clean up a shop deployment
+            "shop",  # type project id to confirm
+            "y",  # proceed with permanent cleanup
+            "",  # exit menu so host nginx syncs removal
+        ]
+    )
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [["destroy", str(tmp_path), "--project", "shop", "--approve"]]
+    rendered = "\n".join(output)
+    assert "missing required secret" not in rendered
+    assert "WARNING: destructive cleanup." in rendered
+
+
+def test_menu_cleanup_falls_back_to_deployment_files_when_config_is_broken(
+    tmp_path: Path,
+) -> None:
+    write_config(tmp_path)
+    (tmp_path / "projects" / "shop" / "project.toml").write_text(
+        "this is not valid toml",
+        encoding="utf-8",
+    )
+    calls: list[list[str]] = []
+    output: list[str] = []
+    inputs = iter(
+        [
+            "9",  # Clean up a shop deployment
+            "shop",  # type project id to confirm
+            "y",  # proceed with permanent cleanup
+            "",  # exit menu so host nginx syncs removal
+        ]
+    )
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [["destroy", str(tmp_path), "--project", "shop", "--approve"]]
+    rendered = "\n".join(output)
+    assert "Using project org/shop discovered from deployment files." in rendered
+    assert "WARNING: destructive cleanup." in rendered
+
+
 def test_menu_resumes_guided_setup_after_host_sync(tmp_path: Path) -> None:
     from shopstack.config import configure_backup, enable_tls, init_project
 
@@ -405,6 +485,7 @@ def test_menu_explains_backup_secret_locations_and_sftp_instructions(
     app._prompt_secret_value("BACKUP_SFTP_PRIVATE_KEY", "SSH private key")
     rendered = "\n".join(output)
     assert "not a path" in rendered
-    assert "automatic SFTP SSH key loading is not wired yet" in rendered
+    assert "single-line base64 value" in rendered
+    assert "base64 -w0 ~/.ssh/shopstack_backup_ed25519" in rendered
     assert "/opt/shopstack/BACKUP.md" in rendered
     assert "SFTP SSH key" in rendered

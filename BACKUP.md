@@ -91,7 +91,19 @@ Install the public key on the backup server:
 
 Ensure the configured SFTP `path` exists and is writable by the backup user.
 
-**Current wiring limitation:** Shopstack validates and documents `BACKUP_SFTP_PRIVATE_KEY`, but the Restic SFTP runtime does not yet inject that key as an SSH identity, and `secrets.env` is currently line-based so it cannot hold a multiline PEM/OpenSSH private key directly. Provide neither the path nor a fabricated key value until key-file support is wired; do not rely on SFTP backups end to end yet.
+Store the private key as a single-line base64 value in `secrets.env`:
+
+```sh
+base64 -w0 ~/.ssh/shopstack_backup_ed25519
+```
+
+Set the resulting single line as:
+
+```text
+BACKUP_SFTP_PRIVATE_KEY=<base64-output>
+```
+
+The file must remain mode `0600`. Do not store the path to the key file and do not use the `.pub` public key. Shopstack decodes the value for each backup operation into a temporary mode-0600 key file, passes it to Restic's SSH SFTP invocation with `IdentitiesOnly=yes`, and removes the temporary file after the command. Host-key checking uses `StrictHostKeyChecking=accept-new` with a temporary known-hosts file per backup run.
 
 ## Scheduled backups
 

@@ -152,6 +152,26 @@ purpose = "Database password"
     assert secret_value not in message
 
 
+def test_load_secrets_false_skips_secret_file_validation(tmp_path: Path) -> None:
+    project_dir = _write_minimal_project(
+        tmp_path,
+        secrets_toml="""
+[[secrets]]
+name = "DATABASE_PASSWORD"
+purpose = "Database password"
+""",
+    )
+    _write_secret_file(
+        project_dir / "secrets.env",
+        "DATABASE_PASSWORD=value\n",
+        mode=0o640,
+    )
+
+    loaded = load_configuration(tmp_path, require_secrets=True, load_secrets=False)
+
+    assert loaded[0].secret_file is None
+
+
 def test_require_secrets_rejects_missing_secret_values(tmp_path: Path) -> None:
     _write_minimal_project(
         tmp_path,

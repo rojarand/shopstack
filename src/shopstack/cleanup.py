@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
+import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from shopstack.config import LoadedConfiguration
+from shopstack.config import ConfigurationError, Diagnostic
+from shopstack.config.models import IDENTIFIER_PATTERN
 from shopstack.infrastructure.errors import InfrastructureError
 from shopstack.ingress import desired_ingress_dir
 from shopstack.ingress.render import project_key
 from shopstack.state import StateStore
+
+_IDENTIFIER_RE = re.compile(IDENTIFIER_PATTERN)
 
 CompletedProcess = subprocess.CompletedProcess[str]
 Runner = Callable[[Sequence[str], dict[str, str]], CompletedProcess]
@@ -33,6 +40,18 @@ def _subprocess_runner(argv: Sequence[str], env: dict[str, str]) -> CompletedPro
 
 
 @dataclass(frozen=True)
+class CleanupIdentity:
+    """Project identity derived without requiring valid configuration or secrets."""
+
+    organisation_id: str
+    project_id: str
+
+    @property
+    def project(self) -> str:
+        return f"{self.organisation_id}/{self.project_id}"
+
+
+@dataclass(frozen=True)
 class CleanupPlan:
     """Everything `shopstack destroy` will remove for one project."""
 
@@ -43,7 +62,6 @@ class CleanupPlan:
     state_root: Path
     compose_project_name: str
     compose_file: Path | None
-    env_file: Path | None
     volumes: list[str]
     image: str | None
     nginx_files: list[Path]
@@ -53,23 +71,210 @@ class CleanupPlan:
     organisation_path: Path
 
 
-def plan_cleanup(
+def _valid_identifier(value: object) -> str | None:
+    if isinstance(value, str) and _IDENTIFIER_RE.fullmatch(value):
+        return value
+    return None
+
+
+def _read_toml(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _read_json(path: Path) -> Any:
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def _lock_identities(root: Path) -> list[CleanupIdentity]:
+    identities: list[CleanupIdentity] = []
+    for path in sorted((root / "locks").glob("*.lock.json")):
+        data = _read_json(path)
+        project = data.get("project") if isinstance(data, dict) else None
+        if not isinstance(project, dict):
+            continue
+        organisation_id = _valid_identifier(project.get("organisation_id"))
+        project_id = _valid_identifier(project.get("project_id"))
+        if organisation_id and project_id:
+            identities.append(CleanupIdentity(organisation_id, project_id))
+    return identities
+
+
+def _state_identities(state_root: Path) -> list[CleanupIdentity]:
+    identities: list[CleanupIdentity] = []
+    if not state_root.is_dir():
+        return identities
+    for state_file in sorted(state_root.glob("*/*/state.json")):
+        data = _read_json(state_file)
+        project = data.get("project") if isinstance(data, dict) else None
+        if isinstance(project, str) and project.count("/") == 1:
+            raw_organisation, raw_project = project.split("/")
+            organisation_id = _valid_identifier(raw_organisation)
+            project_id = _valid_identifier(raw_project)
+            if organisation_id and project_id:
+                identities.append(CleanupIdentity(organisation_id, project_id))
+                continue
+        organisation_id = _valid_identifier(state_file.parent.parent.name)
+        project_id = _valid_identifier(state_file.parent.name)
+        if organisation_id and project_id:
+            identities.append(CleanupIdentity(organisation_id, project_id))
+    for organisation_dir in sorted(state_root.iterdir()):
+        if not organisation_dir.is_dir():
+            continue
+        organisation_id = _valid_identifier(organisation_dir.name)
+        if organisation_id is None or organisation_dir.name == "host-nginx":
+            continue
+        for project_dir in sorted(organisation_dir.iterdir()):
+            if not project_dir.is_dir():
+                continue
+            project_id = _valid_identifier(project_dir.name)
+            if project_id is None:
+                continue
+            if any(
+                (project_dir / marker).exists()
+                for marker in ("state.json", "compose.yaml", "provenance.json", "tls")
+            ):
+                identities.append(CleanupIdentity(organisation_id, project_id))
+    return identities
+
+
+def _project_directory_identities(
     root: Path,
-    loaded: LoadedConfiguration,
+    *,
+    state_root: Path,
+) -> list[CleanupIdentity]:
+    projects_dir = root / "projects"
+    if not projects_dir.is_dir():
+        return []
+    organisation_toml = _read_toml(root / "organisation.toml") or {}
+    configured_organisation = _valid_identifier(organisation_toml.get("id"))
+    locks = _lock_identities(root)
+    states = _state_identities(state_root)
+    identities: list[CleanupIdentity] = []
+    for project_dir in sorted(projects_dir.iterdir()):
+        if not project_dir.is_dir() or project_dir.name.startswith("."):
+            continue
+        project_id = _valid_identifier(project_dir.name)
+        if project_id is None:
+            continue
+        project_toml = _read_toml(project_dir / "project.toml") or {}
+        project_organisation = _valid_identifier(project_toml.get("organisation"))
+        organisation_id = project_organisation or configured_organisation
+        if organisation_id is None:
+            matching = {item.organisation_id for item in locks if item.project_id == project_id}
+            if len(matching) == 1:
+                organisation_id = matching.pop()
+        if organisation_id is None:
+            matching = {item.organisation_id for item in states if item.project_id == project_id}
+            if len(matching) == 1:
+                organisation_id = matching.pop()
+        if organisation_id is None:
+            organisation_id = configured_organisation
+        if organisation_id is not None:
+            identities.append(CleanupIdentity(organisation_id, project_id))
+    return identities
+
+
+def known_cleanup_identities(
+    root: Path,
     *,
     state_root: Path | None = None,
-) -> CleanupPlan:
-    """Build a deterministic cleanup plan from configuration and recorded state."""
+) -> list[CleanupIdentity]:
+    """Return cleanup identities known from the repository and deployment state.
+
+    This discovery is deliberately independent of project configuration
+    validity and secrets so cleanup remains possible when files are missing or
+    broken.
+    """
     root = Path(root)
-    config = loaded.config
+    resolved_state_root = Path(state_root) if state_root is not None else root / ".shopstack-state"
+    candidates = [
+        *_project_directory_identities(root, state_root=resolved_state_root),
+        *_lock_identities(root),
+        *_state_identities(resolved_state_root),
+    ]
+    unique = {(item.organisation_id, item.project_id): item for item in candidates}
+    return [unique[key] for key in sorted(unique)]
+
+
+def resolve_cleanup_identity(
+    root: Path,
+    project_id: str | None,
+    *,
+    state_root: Path | None = None,
+) -> CleanupIdentity:
+    """Resolve the target project for cleanup without loading configuration."""
+    if project_id is not None and _valid_identifier(project_id) is None:
+        raise ConfigurationError(Diagnostic(message=f"invalid project identifier '{project_id}'"))
+    identities = known_cleanup_identities(root, state_root=state_root)
+    if project_id is None:
+        if len(identities) == 1:
+            return identities[0]
+        available = ", ".join(item.project for item in identities) if identities else "none"
+        if not identities:
+            raise ConfigurationError(
+                Diagnostic(
+                    source=root,
+                    message=f"no projects found; available projects: {available}",
+                )
+            )
+        raise ConfigurationError(
+            Diagnostic(
+                message=(
+                    "cleanup requires exactly one project; specify --project "
+                    f"(available projects: {available})"
+                )
+            )
+        )
+    matches = [item for item in identities if item.project_id == project_id]
+    if len(matches) == 1:
+        return matches[0]
+    available = ", ".join(item.project for item in identities) if identities else "none"
+    if not matches:
+        raise ConfigurationError(
+            Diagnostic(
+                source=Path(root) / "projects",
+                message=(f"project '{project_id}' was not found; available projects: {available}"),
+            )
+        )
+    options = ", ".join(item.project for item in matches)
+    raise ConfigurationError(
+        Diagnostic(
+            message=(
+                f"project '{project_id}' exists under multiple organisations ({options}); "
+                "refusing to guess which deployment to remove"
+            )
+        )
+    )
+
+
+def plan_cleanup(
+    root: Path,
+    *,
+    organisation_id: str,
+    project_id: str,
+    state_root: Path | None = None,
+) -> CleanupPlan:
+    """Build a deterministic cleanup plan from project identity and recorded state."""
+    root = Path(root)
     state_root = Path(state_root) if state_root is not None else root / ".shopstack-state"
     store = StateStore(state_root)
-    state = store.load(config.organisation_id, config.project_id)
-    project_state_dir = store.project_dir(config.organisation_id, config.project_id)
+    state = store.load(organisation_id, project_id)
+    project_state_dir = store.project_dir(organisation_id, project_id)
     compose_path = project_state_dir / "compose.yaml"
     compose_file = compose_path if compose_path.is_file() else None
 
-    key = project_key(config.organisation_id, config.project_id)
+    key = project_key(organisation_id, project_id)
     ingress_root = desired_ingress_dir(state_root)
     nginx_files = [
         ingress_root / "conf.d" / f"{key}.conf",
@@ -78,7 +283,7 @@ def plan_cleanup(
     ]
     image = None
     volumes: list[str] = []
-    compose_project_name = f"{config.organisation_id}-{config.project_id}"
+    compose_project_name = f"{organisation_id}-{project_id}"
     if state is not None:
         compose_project_name = state.compose_project_name
         volumes = list(state.volumes)
@@ -86,23 +291,20 @@ def plan_cleanup(
         if app is not None:
             image = app.image
 
-    project_dir = root / "projects" / config.project_id
-    secrets_path = project_dir / "secrets.env"
     return CleanupPlan(
-        project=f"{config.organisation_id}/{config.project_id}",
-        organisation_id=config.organisation_id,
-        project_id=config.project_id,
+        project=f"{organisation_id}/{project_id}",
+        organisation_id=organisation_id,
+        project_id=project_id,
         root=root,
         state_root=state_root,
         compose_project_name=compose_project_name,
         compose_file=compose_file,
-        env_file=secrets_path if secrets_path.is_file() else None,
         volumes=volumes,
         image=image,
         nginx_files=nginx_files,
         state_dir=project_state_dir,
-        project_dir=project_dir,
-        lock_path=root / "locks" / f"{config.project_id}.lock.json",
+        project_dir=root / "projects" / project_id,
+        lock_path=root / "locks" / f"{project_id}.lock.json",
         organisation_path=root / "organisation.toml",
     )
 
@@ -111,11 +313,10 @@ def cleanup_commands(plan: CleanupPlan) -> list[list[str]]:
     """Return Docker commands needed to remove runtime resources."""
     commands: list[list[str]] = []
     if plan.compose_file is not None:
-        argv = ["docker", "compose"]
-        if plan.env_file is not None:
-            argv.extend(["--env-file", str(plan.env_file)])
-        argv.extend(
+        commands.append(
             [
+                "docker",
+                "compose",
                 "-f",
                 str(plan.compose_file),
                 "-p",
@@ -125,7 +326,9 @@ def cleanup_commands(plan: CleanupPlan) -> list[list[str]]:
                 "--remove-orphans",
             ]
         )
-        commands.append(argv)
+    else:
+        for volume in plan.volumes:
+            commands.append(["docker", "volume", "rm", volume])
     if plan.image is not None:
         commands.append(["docker", "image", "rm", plan.image])
     return commands
@@ -153,6 +356,8 @@ def execute_cleanup(
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "").strip()
             if argv[:3] == ["docker", "image", "rm"] and "No such image" in detail:
+                continue
+            if argv[:3] == ["docker", "volume", "rm"] and "no such volume" in detail.lower():
                 continue
             command = " ".join(argv)
             raise InfrastructureError(

@@ -9,7 +9,12 @@ import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from shopstack.backup import destination_repository_url
+from shopstack.backup import (
+    BackupError,
+    decode_sftp_private_key,
+    destination_repository_url,
+)
+from shopstack.cleanup import CleanupIdentity, known_cleanup_identities
 from shopstack.config import (
     ConfigurationError,
     ResolvedConfiguration,
@@ -305,9 +310,13 @@ class MenuApp:
             "Reminder: host nginx will not be reloaded until you exit the menu (option 10)."
         )
 
-    def _load_projects(self) -> tuple[ResolvedConfiguration, ...]:
+    def _load_projects(
+        self,
+        *,
+        load_secrets: bool = True,
+    ) -> tuple[ResolvedConfiguration, ...]:
         try:
-            loaded = load_configuration(self.root)
+            loaded = load_configuration(self.root, load_secrets=load_secrets)
         except ConfigurationError as exc:
             self._output(f"error: {exc}")
             return ()
@@ -374,12 +383,11 @@ class MenuApp:
     def _print_secret_guidance(self, name: str) -> None:
         if name == "BACKUP_SFTP_PRIVATE_KEY":
             self._output(
-                "  This is the SSH private key content (for example "
-                "~/.ssh/shopstack_backup_ed25519), not a path and not the public .pub key."
+                "  Provide the private key for ~/.ssh/shopstack_backup_ed25519 as a "
+                "single-line base64 value, not a path and not the public .pub key."
             )
             self._output(
-                "  Current limitation: automatic SFTP SSH key loading is not wired yet; "
-                "do not enter a path or placeholder here yet."
+                "  Generate the value on the host with: base64 -w0 ~/.ssh/shopstack_backup_ed25519"
             )
             self._output(
                 f"  Instructions: see {self._doc_path('BACKUP.md')} section "
@@ -421,6 +429,12 @@ class MenuApp:
             if name == "ADMIN_PASSWORD" and not (8 <= len(value) <= 72):
                 self._output("ADMIN_PASSWORD must be between 8 and 72 characters for PrestaShop.")
                 continue
+            if name == "BACKUP_SFTP_PRIVATE_KEY":
+                try:
+                    decode_sftp_private_key(value)
+                except BackupError as exc:
+                    self._output(f"error: {exc}")
+                    continue
             return value
 
     def _ensure_secrets(self, config: ResolvedConfiguration) -> bool:
@@ -1298,19 +1312,58 @@ class MenuApp:
         self._output(f"Deployment repository root set to {self.root}.")
         return 0
 
+    def _select_cleanup_identity(self) -> CleanupIdentity | None:
+        projects = self._load_projects(load_secrets=False)
+        if projects:
+            if len(projects) == 1:
+                config = projects[0]
+                self._output(f"Using project {config.organisation_id}/{config.project_id}.")
+                return CleanupIdentity(config.organisation_id, config.project_id)
+            self._output("Projects:")
+            for index, config in enumerate(projects, start=1):
+                self._output(
+                    f"  {index}. {config.organisation_id}/{config.project_id} "
+                    f"({config.project_name}; {', '.join(config.domains)})"
+                )
+            while True:
+                raw = self._ask("Select project number or id")
+                for index, config in enumerate(projects, start=1):
+                    identity = CleanupIdentity(config.organisation_id, config.project_id)
+                    if raw in {str(index), config.project_id, identity.project}:
+                        self._active_config = config
+                        return identity
+                self._output("Select a listed project number or id.")
+        identities = known_cleanup_identities(self.root)
+        if not identities:
+            self._output(f"No projects found under {self.root}.")
+            return None
+        if len(identities) == 1:
+            identity = identities[0]
+            self._output(f"Using project {identity.project} discovered from deployment files.")
+            return identity
+        self._output("Projects discovered from deployment files:")
+        for index, identity in enumerate(identities, start=1):
+            self._output(f"  {index}. {identity.project}")
+        while True:
+            raw = self._ask("Select project number or id")
+            for index, identity in enumerate(identities, start=1):
+                if raw in {str(index), identity.project_id, identity.project}:
+                    return identity
+            self._output("Select a listed project number or id.")
+
     def _cleanup_deployment(self) -> int:
-        config = self._select_project()
-        if config is None:
+        identity = self._select_cleanup_identity()
+        if identity is None:
             return 0
         self._output("")
         self._output("WARNING: destructive cleanup.")
         self._output(
             f"This will permanently remove containers, volumes, network, artifact image, "
             f"host nginx route, deployment state and project configuration for "
-            f"{config.organisation_id}/{config.project_id}."
+            f"{identity.project}."
         )
-        typed = self._ask(f"Type the project id '{config.project_id}' to confirm full cleanup")
-        if typed != config.project_id:
+        typed = self._ask(f"Type the project id '{identity.project_id}' to confirm full cleanup")
+        if typed != identity.project_id:
             self._output("Cleanup cancelled.")
             return 0
         if not self._confirm("Proceed with permanent cleanup?", default=False):
@@ -1322,7 +1375,7 @@ class MenuApp:
                 "destroy",
                 str(self.root),
                 "--project",
-                config.project_id,
+                identity.project_id,
                 "--approve",
             ]
         )

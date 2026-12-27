@@ -136,6 +136,8 @@ Cleanup removes:
 
 The interactive menu exposes the same operation as `Clean up a shop deployment`, requiring the project id to be typed before running `destroy --approve`.
 
+Cleanup is deliberately permissive so a deployment can still be removed when something is missing or broken. It does not read or validate project secrets, does not require valid project configuration, and resolves the project identity from `projects/<id>`, `organisation.toml`, the deployment lock and recorded deployment state in that order of availability. Missing lock or state files are skipped, a missing Compose file falls back to removing the volumes recorded in state and the artifact image, and absent volumes or images are ignored. Secrets are never passed to `docker compose down` during cleanup.
+
 ## Secrets at apply time
 
 The generated Compose file references secrets as `${SECRET_NAME}` placeholders and never contains secret values. At apply time, when a project `secrets.env` file exists, Shopstack passes it to `docker compose --env-file` so the placeholders are interpolated without placing secret values in the command line or logs.

@@ -14,7 +14,7 @@ FROM ${PYTHON_IMAGE} AS base
 COPY --from=uv /uv /uvx /bin/
 
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y ca-certificates git \
+    && apt-get install --no-install-recommends -y ca-certificates git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -56,6 +56,7 @@ COPY src ./src
 
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=compose /docker-compose /usr/libexec/docker/cli-plugins/docker-compose
+COPY docker/runtime-entrypoint.sh /usr/local/bin/shopstack-runtime
 
 # Install the pinned Restic and rclone binaries for the backup subsystem.
 ARG RESTIC_VERSION=0.20.0
@@ -105,7 +106,7 @@ os.chmod("/tmp/rclone", 0o755)
 shutil.move("/tmp/rclone", "/usr/local/bin/rclone")
 PY
 
-RUN chmod +x /usr/libexec/docker/cli-plugins/docker-compose \
+RUN chmod +x /usr/local/bin/shopstack-runtime /usr/libexec/docker/cli-plugins/docker-compose \
     && groupadd --gid 10001 shopstack \
     && useradd --uid 10001 --gid shopstack --no-create-home \
         --home-dir /app --shell /usr/sbin/nologin shopstack \
@@ -114,5 +115,5 @@ RUN chmod +x /usr/libexec/docker/cli-plugins/docker-compose \
 
 USER shopstack
 
-ENTRYPOINT ["shopstack"]
+ENTRYPOINT ["/usr/local/bin/shopstack-runtime"]
 CMD ["version"]

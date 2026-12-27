@@ -35,8 +35,14 @@ from shopstack.backup import (
     destination_repository_url,
     load_manifest,
     serialize_manifest,
+    sftp_key_material,
 )
-from shopstack.cleanup import CleanupPlan, execute_cleanup, plan_cleanup
+from shopstack.cleanup import (
+    CleanupPlan,
+    execute_cleanup,
+    plan_cleanup,
+    resolve_cleanup_identity,
+)
 from shopstack.config import (
     ConfigurationError,
     LoadedConfiguration,
@@ -79,6 +85,7 @@ from shopstack.ingress import (
     validate_installed_nginx_version,
     write_ingress_files,
 )
+from shopstack.progress import ProgressReporter
 from shopstack.scheduling import due_slot
 from shopstack.state import (
     DeploymentState,
@@ -1105,8 +1112,18 @@ def _interactive_destroy_confirm(project_id: str) -> bool:
 
 def _run_destroy(args: argparse.Namespace) -> int:
     try:
-        loaded = _load_single(args.root, args.project_id)
-        plan = plan_cleanup(args.root, loaded, state_root=_state_dir(args))
+        state_root = _state_dir(args)
+        identity = resolve_cleanup_identity(
+            args.root,
+            args.project_id,
+            state_root=state_root,
+        )
+        plan = plan_cleanup(
+            args.root,
+            organisation_id=identity.organisation_id,
+            project_id=identity.project_id,
+            state_root=state_root,
+        )
     except _CLI_ERRORS as exc:
         _print_error(exc)
         return 1
@@ -1137,6 +1154,8 @@ def _run_build(args: argparse.Namespace) -> int:
     build_dir: Path | None = None
     old_baseline_tmp: Path | None = None
     temporary = args.build_dir is None
+    reporter = ProgressReporter()
+    progress_base = 0
     try:
         loaded = _load_single(args.root, args.project_id)
         configuration = loaded.config
@@ -1177,11 +1196,25 @@ def _run_build(args: argparse.Namespace) -> int:
                         "for customisations"
                     )
                 old_baseline_tmp = Path(tempfile.mkdtemp(prefix="shopstack-old-baseline-"))
+                progress_base = 10
+                reporter(0, "retrieve customisation baseline")
+
+                def baseline_progress(downloaded: int, total: int | None) -> None:
+                    if total is not None and total > 0:
+                        reporter(
+                            min(10, downloaded * 10 // total),
+                            "retrieve customisation baseline",
+                        )
+                    elif downloaded == 0:
+                        reporter(0, "retrieve customisation baseline")
+
                 archive = retrieve_archive(
                     old_release.archive_url,
                     old_release.archive_sha256,
                     old_baseline_tmp / "release.zip",
+                    progress=baseline_progress,
                 )
+                reporter(10, "extract customisation baseline")
                 extract_distribution(archive, old_baseline_tmp / "baseline")
                 old_baseline_dir = old_baseline_tmp / "baseline"
 
@@ -1194,6 +1227,10 @@ def _run_build(args: argparse.Namespace) -> int:
                 paths = ", ".join(conflict.path for conflict in result.conflicts)
                 raise BuildError(f"customisation conflicts block the build: {paths}")
 
+        def build_progress(percent: int, message: str) -> None:
+            scaled = progress_base + percent * (100 - progress_base) // 100
+            reporter(scaled, message)
+
         provenance = build_artifact(
             application_type=application.type,
             organisation_id=configuration.organisation_id,
@@ -1205,16 +1242,20 @@ def _run_build(args: argparse.Namespace) -> int:
             shopstack_version=__version__,
             build_dir=build_dir,
             post_extract=post_extract,
+            progress=build_progress,
         )
+        reporter(99, "record build provenance")
         state_dir = StateStore(_state_dir(args)).save_provenance(
             configuration.organisation_id,
             configuration.project_id,
             provenance,
         )
+        reporter(100, "build complete")
     except _CLI_ERRORS as exc:
         _print_error(exc)
         return 1
     finally:
+        reporter.finish()
         if temporary and build_dir is not None:
             shutil.rmtree(build_dir, ignore_errors=True)
         if old_baseline_tmp is not None:
@@ -1505,8 +1546,14 @@ def _backup_engine_for(
     repository: str,
     *,
     password: str | None = None,
+    options: Sequence[str] = (),
 ) -> ResticEngine:
-    return ResticEngine(repository, restic_bin=args.restic_bin, password=password)
+    return ResticEngine(
+        repository,
+        restic_bin=args.restic_bin,
+        password=password,
+        options=options,
+    )
 
 
 def _resolve_backup_repository(
@@ -1550,6 +1597,33 @@ def _restic_password(loaded: LoadedConfiguration) -> str | None:
         if name in secret_file.names:
             return secret_file.get(name)
     return None
+
+
+def _secret_value(loaded: LoadedConfiguration, name: str) -> str | None:
+    secret_file = loaded.secret_file
+    if secret_file is None or name not in secret_file.names:
+        return None
+    return secret_file.get(name)
+
+
+@contextmanager
+def _project_backup_engine(
+    args: argparse.Namespace,
+    repository: str,
+    loaded: LoadedConfiguration,
+) -> Iterator[ResticEngine]:
+    password = _restic_password(loaded)
+    encoded_key = (
+        _secret_value(loaded, "BACKUP_SFTP_PRIVATE_KEY") if repository.startswith("sftp:") else None
+    )
+    with sftp_key_material(encoded_key) as material:
+        options = material.restic_options() if material is not None else []
+        yield _backup_engine_for(
+            args,
+            repository,
+            password=password,
+            options=options,
+        )
 
 
 def _backup_paths(
@@ -1630,11 +1704,6 @@ def _create_backup_snapshot(
     manifest_filename: str,
     datasets: list[str],
 ) -> tuple[BackupManifest, Path]:
-    engine = _backup_engine_for(
-        args,
-        repository,
-        password=_restic_password(loaded),
-    )
     project = f"{configuration.organisation_id}/{configuration.project_id}"
     components = {
         "application": (
@@ -1644,15 +1713,16 @@ def _create_backup_snapshot(
         "database": (f"{lock.components.database.engine} {lock.components.database.version}"),
         "web": f"{lock.components.web.server} {lock.components.web.version}",
     }
-    manifest = BackupService(engine).create(
-        project=project,
-        paths=_backup_paths(args, configuration, lock_path, state_dir),
-        repository=repository,
-        lock_sha256=lock_sha256(lock),
-        config_revision=_detect_config_revision(args.root),
-        components=components,
-        datasets=datasets,
-    )
+    with _project_backup_engine(args, repository, loaded) as engine:
+        manifest = BackupService(engine).create(
+            project=project,
+            paths=_backup_paths(args, configuration, lock_path, state_dir),
+            repository=repository,
+            lock_sha256=lock_sha256(lock),
+            config_revision=_detect_config_revision(args.root),
+            components=components,
+            datasets=datasets,
+        )
     manifest_dir = state_dir / "backup"
     manifest_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = manifest_dir / manifest_filename
@@ -1804,12 +1874,8 @@ def _run_backup(args: argparse.Namespace) -> int:
                     loaded.config,
                     args,
                 )
-                engine = _backup_engine_for(
-                    args,
-                    repository,
-                    password=_restic_password(loaded),
-                )
-                engine.init()
+                with _project_backup_engine(args, repository, loaded) as engine:
+                    engine.init()
                 if destination_name is not None:
                     print(f"destination: {destination_name}")
                 print(f"initialized repository: {repository}")

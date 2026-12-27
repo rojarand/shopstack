@@ -6,9 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from shopstack.cleanup import execute_cleanup, plan_cleanup
+from shopstack.cleanup import (
+    cleanup_commands,
+    execute_cleanup,
+    plan_cleanup,
+    resolve_cleanup_identity,
+)
 from shopstack.cli import main
-from shopstack.config import load_configuration
+from shopstack.config import ConfigurationError, load_configuration
 from shopstack.infrastructure import compose_document, compose_yaml, render_stack
 from shopstack.ingress import write_ingress_files
 from shopstack.state import record_deployment_state
@@ -49,7 +54,12 @@ def test_cleanup_plan_and_execute_remove_runtime_ingress_state_and_config(tmp_pa
     _prepare_deployment(tmp_path)
     loaded = load_configuration(tmp_path, project_id="shop")[0]
     state_root = tmp_path / ".shopstack-state"
-    plan = plan_cleanup(tmp_path, loaded, state_root=state_root)
+    plan = plan_cleanup(
+        tmp_path,
+        organisation_id=loaded.config.organisation_id,
+        project_id=loaded.config.project_id,
+        state_root=state_root,
+    )
 
     assert plan.compose_file is not None
     assert plan.image == "shopstack-app-org-shop:8.2.0"
@@ -64,6 +74,7 @@ def test_cleanup_plan_and_execute_remove_runtime_ingress_state_and_config(tmp_pa
     removed = execute_cleanup(plan, runner=runner)
 
     assert len(calls) == 2
+    assert "--env-file" not in calls[0]
     assert calls[0][-3:] == ["down", "--volumes", "--remove-orphans"]
     assert calls[1] == ["docker", "image", "rm", "shopstack-app-org-shop:8.2.0"]
     assert not plan.project_dir.exists()
@@ -87,3 +98,75 @@ def test_cli_destroy_requires_confirmation(
     assert "destructive cleanup requires explicit confirmation" in captured.err
     assert (tmp_path / "projects" / "shop" / "project.toml").is_file()
     assert (tmp_path / ".shopstack-state" / "org" / "shop" / "state.json").is_file()
+
+
+def _write_incomplete_secrets(tmp_path: Path) -> None:
+    project_toml = tmp_path / "projects" / "shop" / "project.toml"
+    project_toml.write_text(
+        project_toml.read_text(encoding="utf-8")
+        + '\n[[secrets]]\nname = "DATABASE_PASSWORD"\npurpose = "Database password"\n'
+        + '\n[[secrets]]\nname = "RESTIC_PASSWORD"\npurpose = "Backup password"\n',
+        encoding="utf-8",
+    )
+    secrets_file = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_file.write_text("DATABASE_PASSWORD=value\n", encoding="utf-8")
+    secrets_file.chmod(0o600)
+
+
+def test_cli_destroy_plan_loads_when_secrets_are_missing(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _prepare_deployment(tmp_path)
+    _write_incomplete_secrets(tmp_path)
+    with pytest.raises(ConfigurationError, match="missing required secret 'RESTIC_PASSWORD'"):
+        load_configuration(tmp_path, project_id="shop")
+
+    assert main(["destroy", str(tmp_path), "--project", "shop"]) == 1
+    captured = capsys.readouterr()
+    assert "destroy plan:" in captured.out
+    assert "project: org/shop" in captured.out
+    assert "destructive cleanup requires explicit confirmation" in captured.err
+
+
+def test_cli_destroy_plan_loads_when_project_config_is_broken(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _prepare_deployment(tmp_path)
+    (tmp_path / "projects" / "shop" / "project.toml").write_text(
+        "this is not valid toml",
+        encoding="utf-8",
+    )
+    (tmp_path / "organisation.toml").unlink()
+
+    assert resolve_cleanup_identity(tmp_path, "shop").project == "org/shop"
+    assert main(["destroy", str(tmp_path), "--project", "shop"]) == 1
+    captured = capsys.readouterr()
+    assert "destroy plan:" in captured.out
+    assert "project: org/shop" in captured.out
+    assert "destructive cleanup requires explicit confirmation" in captured.err
+
+
+def test_cleanup_commands_do_not_read_secrets_env(tmp_path: Path) -> None:
+    _prepare_deployment(tmp_path)
+    secrets_file = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_file.write_text("NOT VALID LINE\n", encoding="utf-8")
+    secrets_file.chmod(0o600)
+
+    plan = plan_cleanup(tmp_path, organisation_id="org", project_id="shop")
+    commands = cleanup_commands(plan)
+
+    assert all("--env-file" not in command for command in commands)
+
+
+def test_cleanup_commands_remove_state_volumes_without_compose_file(tmp_path: Path) -> None:
+    _prepare_deployment(tmp_path)
+    compose_file = tmp_path / ".shopstack-state" / "org" / "shop" / "compose.yaml"
+    compose_file.unlink()
+
+    plan = plan_cleanup(tmp_path, organisation_id="org", project_id="shop")
+    commands = cleanup_commands(plan)
+
+    assert any(command[:3] == ["docker", "volume", "rm"] for command in commands)
+    assert all(command[1] != "compose" for command in commands)

@@ -457,6 +457,7 @@ def _load_project(
     global_defaults: Settings,
     *,
     require_secrets: bool,
+    load_secrets: bool,
 ) -> LoadedConfiguration:
     if _IDENTIFIER_RE.fullmatch(project_dir.name) is None:
         raise ConfigurationError(
@@ -510,7 +511,7 @@ def _load_project(
 
     secret_path = project_dir / SECRET_FILE_NAME
     secret_file: SecretFile | None = None
-    if secret_path.exists() or secret_path.is_symlink() or require_secrets:
+    if load_secrets and (secret_path.exists() or secret_path.is_symlink() or require_secrets):
         secret_file = resolve_secrets(
             secret_path,
             (secret.name for secret in config.secrets),
@@ -537,11 +538,15 @@ def load_configuration(
     *,
     project_id: str | None = None,
     require_secrets: bool = False,
+    load_secrets: bool = True,
 ) -> tuple[LoadedConfiguration, ...]:
     """Load and validate configuration under a deployment repository root.
 
     Precedence is built-in framework defaults, then ``global.toml`` defaults,
     then ``organisation.toml`` defaults, then the project's ``settings``.
+    When ``load_secrets`` is false, secret files are neither read nor validated
+    and ``secret_file`` is left unset. Destructive cleanup uses this mode so
+    missing or invalid secrets cannot block removing a deployment.
     """
     root = Path(root)
     if not root.is_dir():
@@ -574,6 +579,7 @@ def load_configuration(
                     organisation,
                     global_defaults,
                     require_secrets=require_secrets,
+                    load_secrets=load_secrets,
                 )
             )
         except ConfigurationError as exc:
