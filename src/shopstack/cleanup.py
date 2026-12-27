@@ -18,6 +18,7 @@ from shopstack.config.models import IDENTIFIER_PATTERN
 from shopstack.infrastructure.errors import InfrastructureError
 from shopstack.ingress import desired_ingress_dir
 from shopstack.ingress.render import project_key
+from shopstack.logging import log_command_finish, log_command_start
 from shopstack.state import StateStore
 
 _IDENTIFIER_RE = re.compile(IDENTIFIER_PATTERN)
@@ -27,8 +28,9 @@ Runner = Callable[[Sequence[str], dict[str, str]], CompletedProcess]
 
 
 def _subprocess_runner(argv: Sequence[str], env: dict[str, str]) -> CompletedProcess:
+    started = log_command_start(argv)
     try:
-        return subprocess.run(
+        completed = subprocess.run(
             list(argv),
             capture_output=True,
             text=True,
@@ -36,7 +38,15 @@ def _subprocess_runner(argv: Sequence[str], env: dict[str, str]) -> CompletedPro
             env=env,
         )
     except OSError as exc:
-        return CompletedProcess(list(argv), 127, "", str(exc))
+        completed = CompletedProcess(list(argv), 127, "", str(exc))
+    error = (completed.stderr or completed.stdout or "").strip() or None
+    log_command_finish(
+        argv,
+        completed.returncode,
+        started,
+        error=error if completed.returncode != 0 else None,
+    )
+    return completed
 
 
 @dataclass(frozen=True)

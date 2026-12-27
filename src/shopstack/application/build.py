@@ -18,6 +18,7 @@ from shopstack.application.prestashop import (
     render_entrypoint_script,
 )
 from shopstack.application.retrieve import UrlOpener, retrieve_archive
+from shopstack.logging import log_command_finish, log_command_start, log_event
 
 CompletedProcess = subprocess.CompletedProcess[str]
 Runner = Callable[[Sequence[str]], CompletedProcess]
@@ -31,6 +32,7 @@ _DONE_PATTERN = re.compile(r"^#(\d+)\s+DONE\b")
 def _streaming_runner(
     argv: Sequence[str], *, on_line: LineHandler | None = None
 ) -> CompletedProcess:
+    started = log_command_start(argv)
     try:
         process = subprocess.Popen(
             list(argv),
@@ -39,6 +41,7 @@ def _streaming_runner(
             text=True,
         )
     except OSError as exc:
+        log_command_finish(argv, 127, started, error=str(exc))
         return subprocess.CompletedProcess(list(argv), 127, "", str(exc))
 
     lines: list[str] = []
@@ -48,7 +51,14 @@ def _streaming_runner(
         if on_line is not None:
             on_line(line.rstrip("\r\n"))
     returncode = process.wait()
-    return subprocess.CompletedProcess(list(argv), returncode, "".join(lines), "")
+    output = "".join(lines)
+    log_command_finish(
+        argv,
+        returncode,
+        started,
+        error=output.strip()[-1000:] if returncode != 0 else None,
+    )
+    return subprocess.CompletedProcess(list(argv), returncode, output, "")
 
 
 class _DockerBuildProgress:
@@ -69,6 +79,13 @@ class _DockerBuildProgress:
             step_id, index, total, description = step.groups()
             self._total = int(total)
             self._steps.add(int(step_id))
+            log_event(
+                "build.step",
+                step=int(step_id),
+                index=int(index),
+                total=int(total),
+                description=description or "",
+            )
             percent = self._start + (self._end - self._start) * (int(index) - 1) // self._total
             label = f"build image ({index}/{total})"
             if description:
@@ -81,6 +98,7 @@ class _DockerBuildProgress:
             step_id = int(done.group(1))
             if step_id in self._steps:
                 self._completed.add(step_id)
+                log_event("build.step.done", step=step_id)
                 percent = self._start + (self._end - self._start) * len(self._completed) // max(
                     self._total, 1
                 )
@@ -114,6 +132,7 @@ def build_artifact(
     build_dir.mkdir(parents=True, exist_ok=True)
 
     def report(percent: int, message: str) -> None:
+        log_event("build.progress", percent=percent, message=message)
         if progress is not None:
             progress(percent, message)
 

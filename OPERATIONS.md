@@ -14,6 +14,16 @@ The launcher detects a missing or unusable Docker Engine/Compose v2 plugin, runs
 
 Host environment variables for declared project secrets and known settings (`SHOPSTACK_REVISION`, `RESTIC_PASSWORD`, `RCLONE_CONFIG`, DNS credentials) are forwarded into the runtime container without being printed. The launcher also forwards the installed host nginx version as `SHOPSTACK_NGINX_VERSION`.
 
+## Troubleshooting logs
+
+The host launcher and runtime CLI write diagnostic logs so a hang or reboot can be traced to its last completed step. The launcher uses `/var/log/shopstack` when that directory is writable by the invoking user (or set `SHOPSTACK_LOG_DIR` to override it), otherwise it falls back to `<deployment-root>/.shopstack-state/logs/`. The directory is mounted into the runtime container at `/var/log/shopstack`.
+
+- `launcher.log` records host-side timestamps for prerequisite checks, runtime image builds (including Docker build output), each runtime CLI invocation and host nginx synchronization. It also records host load average, available memory and free workspace disk space at each stage.
+- `shopstack.log` is JSON lines from the runtime CLI. Every command start and finish, duration, exit code, subprocess call, artifact build step and download stage is recorded and flushed with `fsync` so the last completed event survives a host freeze or power loss.
+- Application entrypoint logs are written to stderr (visible through `docker logs`) and appended to `/var/www/html/var/logs/shopstack-entrypoint.log` on the persistent application data volume, with timestamps, host memory readings, load average and stage markers for database wait, PrestaShop installation, TLS synchronization and container start.
+
+Secret values are never logged; the logging helpers apply the same redaction policy as command output.
+
 ## Host nginx ingress
 
 Host ingress architecture, managed file layout, validation and rollback are documented in [Host ingress](INFRASTRUCTURE.md#host-ingress).

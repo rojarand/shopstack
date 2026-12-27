@@ -11,16 +11,21 @@ from pathlib import Path
 from shopstack.infrastructure.components import ObservedService, ObservedStack
 from shopstack.infrastructure.errors import InfrastructureError, ObserveError
 from shopstack.infrastructure.plan import ActionKind, Plan
+from shopstack.logging import log_command_finish, log_command_start
 
 CompletedProcess = subprocess.CompletedProcess[str]
 Runner = Callable[[Sequence[str]], CompletedProcess]
 
 
 def _subprocess_runner(argv: Sequence[str]) -> CompletedProcess:
+    started = log_command_start(argv)
     try:
-        return subprocess.run(list(argv), capture_output=True, text=True, check=False)
+        completed = subprocess.run(list(argv), capture_output=True, text=True, check=False)
     except OSError as exc:
-        return subprocess.CompletedProcess(list(argv), 127, "", str(exc))
+        completed = subprocess.CompletedProcess(list(argv), 127, "", str(exc))
+    error = (completed.stderr or completed.stdout or "").strip() or None
+    log_command_finish(argv, completed.returncode, started, error=error if completed.returncode != 0 else None)
+    return completed
 
 
 def parse_ps_lines(output: str) -> list[dict[str, str]]:

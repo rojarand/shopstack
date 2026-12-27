@@ -58,8 +58,10 @@ def test_launcher_runs_container_as_root_with_host_uid_and_gid(tmp_path: Path) -
     )
 
     env = dict(os.environ)
+    log_dir = tmp_path / "logs"
     env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
     env["SHOPSTACK_TEST_DOCKER_LOG"] = str(docker_log)
+    env["SHOPSTACK_LOG_DIR"] = str(log_dir)
 
     result = subprocess.run(
         ["sh", str(fake_repo / "bin" / "shopstack"), "version"],
@@ -84,3 +86,9 @@ def test_launcher_runs_container_as_root_with_host_uid_and_gid(tmp_path: Path) -
     group_add_index = tokens.index("--group-add")
     assert tokens[group_add_index + 1] == "985"
     assert tokens[-2:] == ["shopstack:0.1.0", "version"]
+    assert f"{log_dir}:/var/log/shopstack" in tokens
+    assert "SHOPSTACK_LOG_FILE=/var/log/shopstack/shopstack.log" in tokens
+    launcher_log = (log_dir / "launcher.log").read_text(encoding="utf-8")
+    assert "starting launcher" in launcher_log
+    assert "running shopstack version" in launcher_log
+    assert "finished with status 0" in launcher_log

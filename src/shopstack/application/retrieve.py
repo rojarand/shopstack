@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from shopstack.application.errors import ChecksumError, RetrievalError
+from shopstack.logging import log_event
 
 UrlOpener = Callable[..., Any]
 DownloadProgress = Callable[[int, int | None], None]
@@ -59,6 +60,7 @@ def download(
     try:
         with urlopen(url, timeout=120.0) as response, dest.open("wb") as out:
             total = _content_length(response)
+            log_event("download.start", url=url, dest=str(dest), total_bytes=total)
             downloaded = 0
             if progress is not None:
                 progress(downloaded, total)
@@ -67,6 +69,7 @@ def download(
                 downloaded += len(chunk)
                 if progress is not None:
                     progress(downloaded, total)
+            log_event("download.finish", url=url, dest=str(dest), downloaded_bytes=downloaded)
     except (OSError, urllib.error.URLError) as exc:
         raise RetrievalError(f"cannot download {url}: {exc}") from exc
 

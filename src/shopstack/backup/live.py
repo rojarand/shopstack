@@ -9,21 +9,31 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from shopstack.backup.errors import BackupError
+from shopstack.logging import log_command_finish, log_command_start
 
 CompletedProcess = subprocess.CompletedProcess[bytes]
 Runner = Callable[[Sequence[str], dict[str, str]], CompletedProcess]
 
 
 def _subprocess_runner(argv: Sequence[str], env: dict[str, str]) -> CompletedProcess:
+    started = log_command_start(argv)
     try:
-        return subprocess.run(
+        completed = subprocess.run(
             list(argv),
             capture_output=True,
             check=False,
             env=env,
         )
     except OSError as exc:
-        return CompletedProcess(list(argv), 127, b"", str(exc).encode("utf-8"))
+        completed = CompletedProcess(list(argv), 127, b"", str(exc).encode("utf-8"))
+    error = completed.stderr.decode("utf-8", errors="replace").strip() or None
+    log_command_finish(
+        argv,
+        completed.returncode,
+        started,
+        error=error if completed.returncode != 0 else None,
+    )
+    return completed
 
 
 def compose_exec_argv(

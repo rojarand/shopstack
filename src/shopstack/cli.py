@@ -85,6 +85,12 @@ from shopstack.ingress import (
     validate_installed_nginx_version,
     write_ingress_files,
 )
+from shopstack.logging import (
+    host_resources,
+    log_command_finish,
+    log_command_start,
+    log_event,
+)
 from shopstack.progress import ProgressReporter
 from shopstack.scheduling import due_slot
 from shopstack.state import (
@@ -1201,12 +1207,22 @@ def _run_build(args: argparse.Namespace) -> int:
 
                 def baseline_progress(downloaded: int, total: int | None) -> None:
                     if total is not None and total > 0:
-                        reporter(
-                            min(10, downloaded * 10 // total),
-                            "retrieve customisation baseline",
+                        percent = min(10, downloaded * 10 // total)
+                        reporter(percent, "retrieve customisation baseline")
+                        log_event(
+                            "progress",
+                            command="build",
+                            percent=percent,
+                            message="retrieve customisation baseline",
                         )
                     elif downloaded == 0:
                         reporter(0, "retrieve customisation baseline")
+                        log_event(
+                            "progress",
+                            command="build",
+                            percent=0,
+                            message="retrieve customisation baseline",
+                        )
 
                 archive = retrieve_archive(
                     old_release.archive_url,
@@ -1230,6 +1246,13 @@ def _run_build(args: argparse.Namespace) -> int:
         def build_progress(percent: int, message: str) -> None:
             scaled = progress_base + percent * (100 - progress_base) // 100
             reporter(scaled, message)
+            log_event(
+                "progress",
+                command="build",
+                percent=scaled,
+                message=message,
+                resources=host_resources(),
+            )
 
         provenance = build_artifact(
             application_type=application.type,
@@ -1980,6 +2003,31 @@ def _run_restore(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the Shopstack CLI and return the process exit code."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    log_argv = ["shopstack", *arguments]
+    started = log_command_start(log_argv)
+    log_event("cli.start", argv=arguments, resources=host_resources())
+    try:
+        code = _dispatch(argv)
+    except BaseException as exc:
+        log_command_finish(
+            log_argv,
+            1,
+            started,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        raise
+    log_event("cli.finish", exit_code=code, resources=host_resources())
+    log_command_finish(
+        log_argv,
+        code,
+        started,
+        error=None if code == 0 else f"exit code {code}",
+    )
+    return code
+
+
+def _dispatch(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 

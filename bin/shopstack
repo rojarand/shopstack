@@ -14,6 +14,36 @@ INSTALLER="$REPO_ROOT/scripts/install-docker.sh"
 NGINX_INSTALLER="$REPO_ROOT/scripts/install-nginx.sh"
 NGINX_SYNC="$REPO_ROOT/scripts/sync-nginx.sh"
 
+LOG_DIR=${SHOPSTACK_LOG_DIR:-}
+if [ -z "$LOG_DIR" ]; then
+    if mkdir -p /var/log/shopstack 2>/dev/null && [ -w /var/log/shopstack ]; then
+        LOG_DIR=/var/log/shopstack
+    else
+        LOG_DIR="$WORKSPACE_ROOT/.shopstack-state/logs"
+    fi
+fi
+if ! mkdir -p "$LOG_DIR" 2>/dev/null; then
+    LOG_DIR="$WORKSPACE_ROOT/.shopstack-state/logs"
+    mkdir -p "$LOG_DIR" 2>/dev/null || true
+fi
+LOG_FILE_HOST="$LOG_DIR/launcher.log"
+LOG_FILE_CONTAINER="/var/log/shopstack/shopstack.log"
+
+log() {
+    timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)
+    printf '%s launcher: %s\n' "$timestamp" "$*" >> "$LOG_FILE_HOST" 2>/dev/null || true
+}
+
+log_resources() {
+    load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true)
+    mem=$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{if (t != "") printf "%s/%s", a, t}' /proc/meminfo 2>/dev/null || true)
+    disk=$(df -Pm "$WORKSPACE_ROOT" 2>/dev/null | awk 'NR==2{print $4}' || true)
+    log "resources: load=${load:-?} mem_available/total_kb=${mem:-?} workspace_free_mb=${disk:-?}"
+}
+
+log "starting launcher: cwd=$WORKSPACE_ROOT args=$*"
+log_resources
+
 DOCKER_ERROR=""
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
     if ! docker info >/dev/null 2>&1; then
@@ -30,17 +60,22 @@ if [ -n "$DOCKER_ERROR" ]; then
                 echo "Docker is installed, but this shell does not yet have permission to use the Docker socket." >&2
                 echo "Your user is configured for the docker group; re-login or run 'newgrp docker' to activate it." >&2
                 echo "Using sudo for this invocation." >&2
+                log "docker socket permission denied for current user"
             else
+                log "running Docker installer"
                 "$INSTALLER"
+                log "Docker installer finished"
             fi
             ;;
         *)
             echo "Docker is missing or not usable; preparing it..." >&2
+            log "running Docker installer"
             if [ "$(id -u)" -eq 0 ]; then
                 "$INSTALLER"
             else
                 sudo "$INSTALLER"
             fi
+            log "Docker installer finished"
             ;;
     esac
 fi
@@ -48,11 +83,13 @@ fi
 if ! command -v nginx >/dev/null 2>&1 \
     || [ ! -d /var/www/shopstack-acme/.well-known/acme-challenge ]; then
     echo "nginx is missing or not prepared; installing it..." >&2
+    log "running nginx installer"
     if [ "$(id -u)" -eq 0 ]; then
         "$NGINX_INSTALLER"
     else
         sudo "$NGINX_INSTALLER"
     fi
+    log "nginx installer finished"
 fi
 
 NGINX_VERSION=$(nginx -v 2>&1 | sed -n 's/.*nginx\/\([0-9][0-9.]*\).*/\1/p' | head -n 1)
@@ -79,7 +116,20 @@ run_docker() {
 cd "$REPO_ROOT"
 
 if [ "${SHOPSTACK_SKIP_BUILD:-0}" != "1" ]; then
-    run_docker compose build shopstack
+    log "building Shopstack runtime image"
+    log_resources
+    BUILD_STATUS_FILE=$(mktemp "${TMPDIR:-/tmp}/shopstack-build-status.XXXXXX")
+    set +e
+    { run_docker compose build shopstack 2>&1; build_code=$?; printf '%s\n' "$build_code" > "$BUILD_STATUS_FILE"; } | tee -a "$LOG_FILE_HOST"
+    set -e
+    BUILD_STATUS=$(cat "$BUILD_STATUS_FILE" 2>/dev/null || echo 1)
+    rm -f "$BUILD_STATUS_FILE"
+    if [ "$BUILD_STATUS" -ne 0 ]; then
+        log "runtime image build failed with status $BUILD_STATUS"
+        exit "$BUILD_STATUS"
+    fi
+    log "runtime image ready"
+    log_resources
 fi
 
 if [ "${1:-}" = "install" ]; then
@@ -167,8 +217,10 @@ run_cli() {
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$WORKSPACE_ROOT:/workspace" \
             -v /var/www/shopstack-acme:/var/www/shopstack-acme \
+            -v "$LOG_DIR:/var/log/shopstack" \
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
+            -e SHOPSTACK_LOG_FILE="$LOG_FILE_CONTAINER" \
             -e SHOPSTACK_HOST_UID="$HOST_UID" \
             -e SHOPSTACK_HOST_GID="$HOST_GID" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
@@ -185,8 +237,10 @@ run_cli() {
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$WORKSPACE_ROOT:/workspace" \
             -v /var/www/shopstack-acme:/var/www/shopstack-acme \
+            -v "$LOG_DIR:/var/log/shopstack" \
             -w /workspace \
             -e SHOPSTACK_NGINX_VERSION="$NGINX_VERSION" \
+            -e SHOPSTACK_LOG_FILE="$LOG_FILE_CONTAINER" \
             -e SHOPSTACK_HOST_UID="$HOST_UID" \
             -e SHOPSTACK_HOST_GID="$HOST_GID" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
@@ -213,19 +267,25 @@ needs_nginx_sync() {
 }
 
 while :; do
+    log "running shopstack $*"
+    log_resources
     set +e
     run_cli "$@"
     STATUS=$?
     set -e
+    log "shopstack $* finished with status $STATUS"
+    log_resources
 
     if [ "$STATUS" -eq 42 ]; then
         if needs_nginx_sync; then
+            log "synchronizing host nginx configuration"
             if [ "$(id -u)" -eq 0 ]; then
                 "$NGINX_SYNC" "$WORKSPACE_ROOT"
             else
                 sudo "$NGINX_SYNC" "$WORKSPACE_ROOT"
             fi
             STATUS=$?
+            log "host nginx synchronization finished with status $STATUS"
         else
             STATUS=0
         fi
@@ -238,12 +298,14 @@ while :; do
     fi
 
     if [ "$STATUS" -eq 0 ] && needs_nginx_sync; then
+        log "synchronizing host nginx configuration"
         if [ "$(id -u)" -eq 0 ]; then
             "$NGINX_SYNC" "$WORKSPACE_ROOT"
         else
             sudo "$NGINX_SYNC" "$WORKSPACE_ROOT"
         fi
         STATUS=$?
+        log "host nginx synchronization finished with status $STATUS"
     fi
     break
 done

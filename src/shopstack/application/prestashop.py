@@ -59,7 +59,20 @@ set -eu
 
 APP_ROOT=/var/www/html
 MARKER="$APP_ROOT/var/.shopstack-installed"
+LOG_FILE="$APP_ROOT/var/logs/shopstack-entrypoint.log"
 FRESH_INSTALL=0
+
+log() {
+    timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)
+    mem_available_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null || true)
+    mem_total_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || true)
+    load_average=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true)
+    line="$timestamp shopstack-app: $* (mem=${mem_available_kb:-?}/${mem_total_kb:-?}kB load=${load_average:-?})"
+    printf '%s\n' "$line" >&2
+    if [ -d "$APP_ROOT/var/logs" ]; then
+        printf '%s\n' "$line" >> "$LOG_FILE" 2>/dev/null || true
+    fi
+}
 
 fix_ownership() {
     chown -R www-data:www-data \
@@ -72,6 +85,8 @@ fix_ownership() {
     done
 }
 
+log "starting application entrypoint"
+
 if [ -n "${PS_ADMIN_PASSWORD:-}" ]; then
     admin_password_length=${#PS_ADMIN_PASSWORD}
     if [ "$admin_password_length" -lt 8 ] || [ "$admin_password_length" -gt 72 ]; then
@@ -80,10 +95,12 @@ if [ -n "${PS_ADMIN_PASSWORD:-}" ]; then
     fi
 fi
 
-mkdir -p "$APP_ROOT/var" "$APP_ROOT/img" "$APP_ROOT/upload" \
+mkdir -p "$APP_ROOT/var" "$APP_ROOT/var/logs" "$APP_ROOT/img" "$APP_ROOT/upload" \
     "$APP_ROOT/download" "$APP_ROOT/app/config"
 fix_ownership
+log "runtime directories prepared"
 
+log "waiting for database at ${DB_HOST:-db}:${DB_PORT:-3306}"
 php -r '
 $host = getenv("DB_HOST") ?: "db";
 $port = getenv("DB_PORT") ?: "3306";
@@ -101,6 +118,7 @@ for ($i = 0; $i < 60; $i++) {
 fwrite(STDERR, "shopstack: database did not become reachable\n");
 exit(1);
 '
+log "database is reachable"
 
 if [ ! -f "$MARKER" ] && [ -f "$APP_ROOT/app/config/parameters.php" ]; then
     touch "$MARKER"
@@ -108,7 +126,7 @@ fi
 
 if [ ! -f "$MARKER" ]; then
     if [ -n "${PS_ADMIN_PASSWORD:-}" ] && [ -f "$APP_ROOT/install/index_cli.php" ]; then
-        echo "shopstack: running PrestaShop CLI installation"
+        log "running PrestaShop CLI installation"
         php "$APP_ROOT/install/index_cli.php" \
             --step=all \
             --language="${PS_LANGUAGE:-en}" \
@@ -135,14 +153,16 @@ if [ ! -f "$MARKER" ]; then
         mkdir -p "$APP_ROOT/var"
         touch "$MARKER"
         FRESH_INSTALL=1
+        log "PrestaShop CLI installation finished"
     else
-        echo "shopstack: PS_ADMIN_PASSWORD is not set; leaving the web installer available" >&2
+        log "PS_ADMIN_PASSWORD is not set; leaving the web installer available"
     fi
 fi
 
 SSL_CHANGED=0
 if [ -f "$MARKER" ]; then
     fix_ownership
+    log "synchronizing PrestaShop TLS configuration"
     SSL_CHANGED=$(php -r '
 $host = getenv("DB_HOST") ?: "db";
 $port = getenv("DB_PORT") ?: "3306";
@@ -187,12 +207,15 @@ try {
 echo $changed;
 ')
     rm -rf "$APP_ROOT/install"
+    log "PrestaShop TLS configuration synchronized (changed=$SSL_CHANGED)"
 fi
 
 if [ "$FRESH_INSTALL" = "1" ] || [ "$SSL_CHANGED" = "1" ]; then
+    log "clearing PrestaShop production cache"
     rm -rf "$APP_ROOT/var/cache/prod"
 fi
 
+log "starting command: $*"
 exec "$@"
 """
 
