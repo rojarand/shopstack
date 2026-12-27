@@ -35,7 +35,7 @@ The artifact image name is deterministic: `shopstack-app-<organisation>-<project
 
 ## Runtime configuration and data
 
-The application service receives its database connection, domain, shop name and TLS mode as environment variables. When the project declares `ADMIN_PASSWORD`, the entrypoint runs the PrestaShop CLI installer non-interactively and creates the initial administrator account. Without `ADMIN_PASSWORD`, the web installer remains available for a manual first install.
+The application service receives its database connection, domain, shop name and TLS mode as environment variables. When the project declares `ADMIN_PASSWORD`, the entrypoint runs the PrestaShop CLI installer non-interactively and creates the initial administrator account. Without `ADMIN_PASSWORD`, the web installer remains available for a manual first install. On every start of an installed shop, the entrypoint synchronizes PrestaShop's persisted SSL configuration (`PS_SSL_ENABLED` and `PS_SSL_ENABLED_EVERYWHERE`) with the desired `PS_ENABLE_SSL` setting, clears the regenerable PrestaShop production cache when the setting changes, and restores writable runtime directory ownership for `www-data`. This keeps TLS enable/disable applies and container replacements consistent with the persisted application volumes.
 
 Writable PrestaShop runtime data is mounted on named volumes so replacing the application container does not lose state:
 

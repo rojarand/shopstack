@@ -83,13 +83,35 @@ Install the public key on the backup server:
   ```
 
   Chrooted SFTP accounts may not read `.ssh/authorized_keys` from the upload location; if so, use the provider panel or ask the server administrator.
-- Verify that the public key works for SFTP after installation:
+- Verify that the public key works for SFTP after installation without falling back to a password:
 
   ```sh
-  sftp -i ~/.ssh/shopstack_backup_ed25519 backup@backup.example.com
+  sftp -i ~/.ssh/shopstack_backup_ed25519 \
+    -o IdentitiesOnly=yes -o BatchMode=yes \
+    backup@backup.example.com
   ```
 
-Ensure the configured SFTP `path` exists and is writable by the backup user.
+  If this is rejected with `Permission denied (publickey,password)`, the public key is not authorized for the account or the server does not allow key authentication for it. If `backup init` still prompts for the account password, the key is not being used or was rejected and OpenSSH fell back to password authentication. Ensure `BACKUP_SFTP_PRIVATE_KEY` is declared, populated and referenced by the destination, and that the private key matches the authorized public key. The `Warning: Permanently added ... to the list of known hosts` message is expected with `StrictHostKeyChecking=accept-new` and temporary known-hosts files and is not an authentication failure.
+
+Ensure the configured SFTP `path` exists and is writable by the backup user. Verify both the path and write access from an SFTP session using the backup key:
+
+```sh
+sftp -i ~/.ssh/shopstack_backup_ed25519 \
+  -o IdentitiesOnly=yes -o BatchMode=yes \
+  backup@backup.example.com
+```
+
+```text
+pwd
+ls -la
+cd <configured path>
+mkdir test-write
+rmdir test-write
+```
+
+Restic creates the repository directories (`snapshots`, `data`, `index`, `keys` and `config`) under the configured path, so the backup user must be able to create directories there.
+
+For chrooted SFTP accounts, the SFTP root `/` is the account's chroot directory, not the host filesystem root. Use the path as seen inside the SFTP session. For example, if `pwd` shows `/` and `ls` shows `upload`, configure `path = "/upload"`, not `path = "/home/sftpuser/upload"`; the host-absolute path would resolve inside the chroot and fail. If initialization fails with `MkdirAll <path>/keys: permission denied` or `MkdirAll <path>/snapshots: permission denied`, use the SFTP session above to check that the configured path is correct for the account's root and writable, and on the server grant ownership or permissions to the backup user where necessary.
 
 Store the private key as a single-line base64 value in `secrets.env`:
 

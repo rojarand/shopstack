@@ -49,15 +49,28 @@ def render_entrypoint_script() -> str:
     """Render the PrestaShop container entrypoint.
 
     The entrypoint waits for the database, runs the non-interactive PrestaShop
-    CLI installer when an administrator password is supplied, and removes the
-    installer directory after installation. It is intentionally POSIX shell and
-    keeps all configuration inputs in environment variables.
+    CLI installer when an administrator password is supplied, removes the
+    installer directory after installation, and synchronizes the persisted TLS
+    configuration on every start. It is intentionally POSIX shell and keeps all
+    configuration inputs in environment variables.
     """
     return r"""#!/bin/sh
 set -eu
 
 APP_ROOT=/var/www/html
 MARKER="$APP_ROOT/var/.shopstack-installed"
+FRESH_INSTALL=0
+
+fix_ownership() {
+    chown -R www-data:www-data \
+        "$APP_ROOT/var" "$APP_ROOT/img" "$APP_ROOT/upload" \
+        "$APP_ROOT/download" "$APP_ROOT/app/config" 2>/dev/null || true
+    for theme_dir in "$APP_ROOT"/themes/*; do
+        [ -d "$theme_dir" ] || continue
+        mkdir -p "$theme_dir/assets/cache"
+        chown -R www-data:www-data "$theme_dir/assets/cache" 2>/dev/null || true
+    done
+}
 
 if [ -n "${PS_ADMIN_PASSWORD:-}" ]; then
     admin_password_length=${#PS_ADMIN_PASSWORD}
@@ -69,15 +82,7 @@ fi
 
 mkdir -p "$APP_ROOT/var" "$APP_ROOT/img" "$APP_ROOT/upload" \
     "$APP_ROOT/download" "$APP_ROOT/app/config"
-chown -R www-data:www-data \
-    "$APP_ROOT/var" "$APP_ROOT/img" "$APP_ROOT/upload" \
-    "$APP_ROOT/download" "$APP_ROOT/app/config" 2>/dev/null || true
-
-for theme_dir in "$APP_ROOT"/themes/*; do
-    [ -d "$theme_dir" ] || continue
-    mkdir -p "$theme_dir/assets/cache"
-    chown -R www-data:www-data "$theme_dir/assets/cache" 2>/dev/null || true
-done
+fix_ownership
 
 php -r '
 $host = getenv("DB_HOST") ?: "db";
@@ -129,13 +134,63 @@ if [ ! -f "$MARKER" ]; then
             --fixtures="${PS_FIXTURES:-1}"
         mkdir -p "$APP_ROOT/var"
         touch "$MARKER"
+        FRESH_INSTALL=1
     else
         echo "shopstack: PS_ADMIN_PASSWORD is not set; leaving the web installer available" >&2
     fi
 fi
 
+SSL_CHANGED=0
 if [ -f "$MARKER" ]; then
+    fix_ownership
+    SSL_CHANGED=$(php -r '
+$host = getenv("DB_HOST") ?: "db";
+$port = getenv("DB_PORT") ?: "3306";
+$name = getenv("DB_NAME") ?: "prestashop";
+$user = getenv("DB_USER") ?: "shopstack";
+$pass = getenv("DB_PASSWORD") ?: "";
+$prefix = getenv("PS_DB_PREFIX") ?: "ps_";
+if (!preg_match("/^[A-Za-z0-9_]+$/", $prefix)) {
+    fwrite(STDERR, "shopstack: invalid PS_DB_PREFIX\n");
+    exit(1);
+}
+$desired = (getenv("PS_ENABLE_SSL") === "1") ? "1" : "0";
+try {
+    $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION];
+    $pdo = new PDO(
+        "mysql:host=$host;port=$port;dbname=$name",
+        $user,
+        $pass,
+        $options
+    );
+    $table = "`" . $prefix . "configuration`";
+    $select = $pdo->query(
+        "SELECT name, value FROM $table WHERE name IN ("
+            . "\"PS_SSL_ENABLED\", \"PS_SSL_ENABLED_EVERYWHERE\")"
+    );
+    $current = [];
+    foreach ($select->fetchAll(PDO::FETCH_KEY_PAIR) as $key => $value) {
+        $current[$key] = (string) $value;
+    }
+    $changed = 0;
+    $update = $pdo->prepare("UPDATE $table SET value = ?, date_upd = NOW() WHERE name = ?");
+    foreach (["PS_SSL_ENABLED", "PS_SSL_ENABLED_EVERYWHERE"] as $key) {
+        if (!array_key_exists($key, $current) || $current[$key] !== $desired) {
+            $update->execute([$desired, $key]);
+            $changed = 1;
+        }
+    }
+} catch (Throwable $error) {
+    fwrite(STDERR, "shopstack: failed to synchronize PrestaShop TLS configuration\n");
+    exit(1);
+}
+echo $changed;
+')
     rm -rf "$APP_ROOT/install"
+fi
+
+if [ "$FRESH_INSTALL" = "1" ] || [ "$SSL_CHANGED" = "1" ]; then
+    rm -rf "$APP_ROOT/var/cache/prod"
 fi
 
 exec "$@"
