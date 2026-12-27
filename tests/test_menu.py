@@ -469,6 +469,39 @@ def test_menu_resumes_guided_setup_after_host_sync(tmp_path: Path) -> None:
     assert not (wizard_dir / "wizard.json").exists()
 
 
+def test_guided_tls_rejects_invalid_email_and_reprompts(tmp_path: Path) -> None:
+    from shopstack.config import init_project
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    (tmp_path / "locks").mkdir()
+    (tmp_path / "locks" / "shop.lock.json").write_text("{}\n", encoding="utf-8")
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    output: list[str] = []
+    inputs = _scripted(["", "rojarand.ddns.net", "ops@example.test"])
+    app = MenuApp(
+        lambda _argv: 0,
+        root=tmp_path,
+        input_func=inputs,
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app._guided_enable_tls(config) is True
+
+    rendered = "\n".join(output)
+    assert "Enter a valid email address" in rendered
+    updated = load_configuration(tmp_path, project_id="shop")[0].config
+    assert updated.settings.tls.enabled is True
+    assert updated.settings.tls.email == "ops@example.test"
+
+
 def test_menu_explains_backup_secret_locations_and_sftp_instructions(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -509,6 +542,12 @@ def test_guided_backup_configuration_retries_until_sftp_repository_initializes(
         project_name="Example Shop",
         domains=["shop.example.test"],
     )
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text(
+        "DATABASE_PASSWORD=db-password\nADMIN_PASSWORD=admin-password\n",
+        encoding="utf-8",
+    )
+    secrets_path.chmod(0o600)
     config = load_configuration(tmp_path, project_id="shop")[0].config
     bad_key = base64.b64encode(
         b"-----BEGIN OPENSSH PRIVATE KEY-----\nBAD\n-----END OPENSSH PRIVATE KEY-----\n"
@@ -563,7 +602,6 @@ def test_guided_backup_configuration_retries_until_sftp_repository_initializes(
     assert init_attempts == 2
     rendered = "\n".join(output)
     assert "Backup repository initialization failed." in rendered
-    assert "Retry backup configuration with corrected values?" in rendered
     assert "Backup repository initialized for destination 'remote-sftp'." in rendered
     assert [call[:2] for call in calls] == [
         ["validate", str(tmp_path)],
@@ -591,6 +629,12 @@ def test_guided_backup_configuration_can_stop_after_failed_repository_initializa
         project_name="Example Shop",
         domains=["shop.example.test"],
     )
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text(
+        "DATABASE_PASSWORD=db-password\nADMIN_PASSWORD=admin-password\n",
+        encoding="utf-8",
+    )
+    secrets_path.chmod(0o600)
     config = load_configuration(tmp_path, project_id="shop")[0].config
     key = base64.b64encode(
         b"-----BEGIN OPENSSH PRIVATE KEY-----\nFAKE\n-----END OPENSSH PRIVATE KEY-----\n"

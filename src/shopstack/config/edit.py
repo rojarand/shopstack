@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from pathlib import Path
 
 from shopstack.config.errors import ConfigurationError, Diagnostic
 from shopstack.config.loader import load_configuration
+from shopstack.config.models import EMAIL_PATTERN
 from shopstack.config.secrets import secret_purpose
 
 
@@ -95,7 +97,16 @@ def enable_tls(root: Path, project_id: str, *, email: str) -> Path:
     """Enable Let's Encrypt HTTP-01 TLS settings in a project configuration."""
     root = Path(root)
     project_path = root / "projects" / project_id / "project.toml"
-    lines = project_path.read_text(encoding="utf-8").splitlines()
+    if re.fullmatch(EMAIL_PATTERN, email) is None:
+        raise ConfigurationError(
+            Diagnostic(
+                source=project_path,
+                field="settings.tls.email",
+                message="must be a valid email address, for example admin@example.com",
+            )
+        )
+    original_text = project_path.read_text(encoding="utf-8")
+    lines = original_text.splitlines()
     lines = _replace_or_append_section(
         lines,
         "[settings.tls]",
@@ -107,7 +118,11 @@ def enable_tls(root: Path, project_id: str, *, email: str) -> Path:
         ],
     )
     path = _write_project(project_path, lines)
-    load_configuration(root, project_id=project_id)
+    try:
+        load_configuration(root, project_id=project_id)
+    except ConfigurationError:
+        project_path.write_text(original_text, encoding="utf-8")
+        raise
     return path
 
 

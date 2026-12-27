@@ -280,3 +280,23 @@ def test_config_edit_helpers_update_tls_and_backup(tmp_path: Path) -> None:
         "RESTIC_PASSWORD",
         "GOOGLE_DRIVE_CREDENTIALS",
     }
+
+
+def test_enable_tls_rejects_invalid_email_without_modifying_project(tmp_path: Path) -> None:
+    from shopstack.config import ConfigurationError, enable_tls, init_project
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    original = project_path.read_text(encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match=r"settings\.tls\.email"):
+        enable_tls(tmp_path, "shop", email="rojarand.ddns.net")
+
+    assert project_path.read_text(encoding="utf-8") == original

@@ -24,7 +24,7 @@ from shopstack.config import (
     load_configuration,
     secret_purpose,
 )
-from shopstack.config.models import IDENTIFIER_PATTERN
+from shopstack.config.models import EMAIL_PATTERN, IDENTIFIER_PATTERN
 
 
 class MenuApp:
@@ -713,7 +713,12 @@ class MenuApp:
         if not self._confirm("Enable HTTPS now using Let's Encrypt?", default=True):
             self._output("Skipped HTTPS for now; the shop remains HTTP-only.")
             return False
-        email = self._ask("TLS contact email", default=f"admin@{config.domains[0]}")
+        default_email = f"admin@{config.domains[0]}"
+        while True:
+            email = self._ask("TLS contact email", default=default_email)
+            if re.fullmatch(EMAIL_PATTERN, email) is not None:
+                break
+            self._output("Enter a valid email address, for example admin@example.com.")
         try:
             enable_tls(self.root, config.project_id, email=email)
         except ConfigurationError as exc:
