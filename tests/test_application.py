@@ -147,10 +147,15 @@ def test_render_entrypoint_script_is_deterministic_and_complete() -> None:
     assert 'rm -rf "$APP_ROOT/install"' in first
     assert "chown -R www-data:www-data \\\n" in first
     assert 'mkdir -p "$theme_dir/assets/cache"' in first
+    assert '"$APP_ROOT/config/themes"' in first
+    assert '"$APP_ROOT/config/themes" 2>/dev/null || true' in first
+    assert '"$APP_ROOT/download" "$APP_ROOT/app/config" "$APP_ROOT/config/themes"' in first
     assert "PS_ADMIN_PASSWORD must be between 8 and 72 characters" in first
     assert "PS_SSL_ENABLED_EVERYWHERE" in first
     assert "PDO::ATTR_ERRMODE" in first
     assert 'rm -rf "$APP_ROOT/var/cache/prod"' in first
+    assert "Tools::generateHtaccess()" in first
+    assert 'chown www-data:www-data "$APP_ROOT/.htaccess"' in first
     assert first.index('touch "$MARKER"') < first.index("PS_SSL_ENABLED_EVERYWHERE")
     assert first.count("fix_ownership") >= 3
 

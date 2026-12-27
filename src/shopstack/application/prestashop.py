@@ -78,7 +78,8 @@ log() {
 fix_ownership() {
     chown -R www-data:www-data \
         "$APP_ROOT/var" "$APP_ROOT/img" "$APP_ROOT/upload" \
-        "$APP_ROOT/download" "$APP_ROOT/app/config" 2>/dev/null || true
+        "$APP_ROOT/download" "$APP_ROOT/app/config" \
+        "$APP_ROOT/config/themes" 2>/dev/null || true
     for theme_dir in "$APP_ROOT"/themes/*; do
         [ -d "$theme_dir" ] || continue
         mkdir -p "$theme_dir/assets/cache"
@@ -97,7 +98,7 @@ if [ -n "${PS_ADMIN_PASSWORD:-}" ]; then
 fi
 
 mkdir -p "$APP_ROOT/var" "$APP_ROOT/var/logs" "$APP_ROOT/img" "$APP_ROOT/upload" \
-    "$APP_ROOT/download" "$APP_ROOT/app/config"
+    "$APP_ROOT/download" "$APP_ROOT/app/config" "$APP_ROOT/config/themes"
 fix_ownership
 log "runtime directories prepared"
 
@@ -209,6 +210,15 @@ echo $changed;
 ')
     rm -rf "$APP_ROOT/install"
     log "PrestaShop TLS configuration synchronized (changed=$SSL_CHANGED)"
+    log "generating PrestaShop .htaccess"
+    php -r '
+require "/var/www/html/config/config.inc.php";
+if (!Tools::generateHtaccess()) {
+    fwrite(STDERR, "shopstack: failed to generate .htaccess\\n");
+    exit(1);
+}
+'
+    chown www-data:www-data "$APP_ROOT/.htaccess" 2>/dev/null || true
 fi
 
 if [ "$FRESH_INSTALL" = "1" ] || [ "$SSL_CHANGED" = "1" ]; then
