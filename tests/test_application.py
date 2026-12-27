@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -310,3 +310,51 @@ def test_build_artifact_reports_monotonic_progress(tmp_path: Path) -> None:
     assert updates[0] == (0, "retrieve archive")
     assert (50, "build image") in updates
     assert updates[-1] == (98, "artifact image built")
+
+
+def test_build_artifact_throttles_progress_log_events(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release_zip = tmp_path / "release.zip"
+    release_zip.write_bytes(_release_zip_bytes(tmp_path))
+    log_file = tmp_path / "shopstack.log"
+    monkeypatch.setenv("SHOPSTACK_LOG_FILE", str(log_file))
+
+    def fake_retrieve(
+        url: str,
+        sha256: str,
+        dest: Path,
+        *,
+        urlopen: object = None,
+        progress: Callable[[int, int | None], None] | None = None,
+    ) -> Path:
+        if progress is not None:
+            for offset in range(0, 1_000_000, 1024):
+                progress(offset, 2_000_000)
+        dest.write_bytes(release_zip.read_bytes())
+        return dest
+
+    def runner(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 0, "sha256:" + "a" * 64 + "\n", "")
+
+    monkeypatch.setattr("shopstack.application.build.retrieve_archive", fake_retrieve)
+
+    build_artifact(
+        application_type="prestashop",
+        organisation_id="org",
+        project_id="shop",
+        version="8.2.0",
+        upstream_url="https://example.com/release.zip",
+        upstream_sha256="sha256:" + "0" * 64,
+        base_image="prestashop:8.2.0",
+        shopstack_version="0.1.0",
+        build_dir=tmp_path / "build",
+        runner=runner,
+    )
+
+    import json
+
+    entries = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    progress_events = [entry for entry in entries if entry["event"] == "build.progress"]
+    assert 0 < len(progress_events) < 100

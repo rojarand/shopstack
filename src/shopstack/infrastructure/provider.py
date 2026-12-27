@@ -24,7 +24,12 @@ def _subprocess_runner(argv: Sequence[str]) -> CompletedProcess:
     except OSError as exc:
         completed = subprocess.CompletedProcess(list(argv), 127, "", str(exc))
     error = (completed.stderr or completed.stdout or "").strip() or None
-    log_command_finish(argv, completed.returncode, started, error=error if completed.returncode != 0 else None)
+    log_command_finish(
+        argv,
+        completed.returncode,
+        started,
+        error=error if completed.returncode != 0 else None,
+    )
     return completed
 
 

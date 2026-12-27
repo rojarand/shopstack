@@ -131,8 +131,13 @@ def build_artifact(
     build_dir = Path(build_dir)
     build_dir.mkdir(parents=True, exist_ok=True)
 
+    last_report: tuple[int, str] | None = None
+
     def report(percent: int, message: str) -> None:
-        log_event("build.progress", percent=percent, message=message)
+        nonlocal last_report
+        if last_report != (percent, message):
+            last_report = (percent, message)
+            log_event("build.progress", percent=percent, message=message)
         if progress is not None:
             progress(percent, message)
 

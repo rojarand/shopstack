@@ -475,12 +475,16 @@ def test_menu_explains_backup_secret_locations_and_sftp_instructions(
 ) -> None:
     monkeypatch.setenv("SHOPSTACK_HOST_FRAMEWORK_ROOT", "/opt/shopstack")
     output: list[str] = []
+    valid_key = base64.b64encode(
+        b"-----BEGIN OPENSSH PRIVATE KEY-----\nGOOD\n-----END OPENSSH PRIVATE KEY-----\n"
+    ).decode("ascii")
+    secret_values = iter([valid_key])
     app = MenuApp(
         lambda _argv: 0,
         root=tmp_path,
         input_func=lambda _prompt: "",
         output=output.append,
-        secret_input=lambda _prompt: "value",
+        secret_input=lambda _prompt: next(secret_values),
     )
 
     app._prompt_secret_value("BACKUP_SFTP_PRIVATE_KEY", "SSH private key")

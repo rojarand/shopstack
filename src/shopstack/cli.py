@@ -1205,24 +1205,33 @@ def _run_build(args: argparse.Namespace) -> int:
                 progress_base = 10
                 reporter(0, "retrieve customisation baseline")
 
+                last_baseline_report: tuple[int, str] | None = None
+
                 def baseline_progress(downloaded: int, total: int | None) -> None:
+                    nonlocal last_baseline_report
                     if total is not None and total > 0:
                         percent = min(10, downloaded * 10 // total)
-                        reporter(percent, "retrieve customisation baseline")
-                        log_event(
-                            "progress",
-                            command="build",
-                            percent=percent,
-                            message="retrieve customisation baseline",
-                        )
+                        message = "retrieve customisation baseline"
+                        reporter(percent, message)
+                        if last_baseline_report != (percent, message):
+                            last_baseline_report = (percent, message)
+                            log_event(
+                                "progress",
+                                command="build",
+                                percent=percent,
+                                message=message,
+                            )
                     elif downloaded == 0:
-                        reporter(0, "retrieve customisation baseline")
-                        log_event(
-                            "progress",
-                            command="build",
-                            percent=0,
-                            message="retrieve customisation baseline",
-                        )
+                        message = "retrieve customisation baseline"
+                        reporter(0, message)
+                        if last_baseline_report != (0, message):
+                            last_baseline_report = (0, message)
+                            log_event(
+                                "progress",
+                                command="build",
+                                percent=0,
+                                message=message,
+                            )
 
                 archive = retrieve_archive(
                     old_release.archive_url,
@@ -1243,16 +1252,21 @@ def _run_build(args: argparse.Namespace) -> int:
                 paths = ", ".join(conflict.path for conflict in result.conflicts)
                 raise BuildError(f"customisation conflicts block the build: {paths}")
 
+        last_build_report: tuple[int, str] | None = None
+
         def build_progress(percent: int, message: str) -> None:
+            nonlocal last_build_report
             scaled = progress_base + percent * (100 - progress_base) // 100
             reporter(scaled, message)
-            log_event(
-                "progress",
-                command="build",
-                percent=scaled,
-                message=message,
-                resources=host_resources(),
-            )
+            if last_build_report != (scaled, message):
+                last_build_report = (scaled, message)
+                log_event(
+                    "progress",
+                    command="build",
+                    percent=scaled,
+                    message=message,
+                    resources=host_resources(),
+                )
 
         provenance = build_artifact(
             application_type=application.type,

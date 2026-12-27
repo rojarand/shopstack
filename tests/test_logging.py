@@ -75,9 +75,7 @@ def test_cli_logs_command_with_timestamps_when_enabled(
 
     assert main(["version"]) == 0
 
-    entries = [
-        json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()
-    ]
+    entries = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
     events = [entry["event"] for entry in entries]
     assert events[0] == "command.start"
     assert "cli.start" in events

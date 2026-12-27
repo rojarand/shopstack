@@ -67,7 +67,8 @@ log() {
     mem_available_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null || true)
     mem_total_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || true)
     load_average=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true)
-    line="$timestamp shopstack-app: $* (mem=${mem_available_kb:-?}/${mem_total_kb:-?}kB load=${load_average:-?})"
+    line="$timestamp shopstack-app: $*"
+    line="$line (mem=${mem_available_kb:-?}/${mem_total_kb:-?}kB load=${load_average:-?})"
     printf '%s\n' "$line" >&2
     if [ -d "$APP_ROOT/var/logs" ]; then
         printf '%s\n' "$line" >> "$LOG_FILE" 2>/dev/null || true
