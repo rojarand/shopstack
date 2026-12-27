@@ -118,12 +118,10 @@ cd "$REPO_ROOT"
 if [ "${SHOPSTACK_SKIP_BUILD:-0}" != "1" ]; then
     log "building Shopstack runtime image"
     log_resources
-    BUILD_STATUS_FILE=$(mktemp "${TMPDIR:-/tmp}/shopstack-build-status.XXXXXX")
     set +e
-    { run_docker compose build shopstack 2>&1; build_code=$?; printf '%s\n' "$build_code" > "$BUILD_STATUS_FILE"; } | tee -a "$LOG_FILE_HOST"
+    run_docker compose build shopstack
+    BUILD_STATUS=$?
     set -e
-    BUILD_STATUS=$(cat "$BUILD_STATUS_FILE" 2>/dev/null || echo 1)
-    rm -f "$BUILD_STATUS_FILE"
     if [ "$BUILD_STATUS" -ne 0 ]; then
         log "runtime image build failed with status $BUILD_STATUS"
         exit "$BUILD_STATUS"

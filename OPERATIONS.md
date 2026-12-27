@@ -18,7 +18,7 @@ Host environment variables for declared project secrets and known settings (`SHO
 
 The host launcher and runtime CLI write diagnostic logs so a hang or reboot can be traced to its last completed step. The launcher uses `/var/log/shopstack` when that directory is writable by the invoking user (or set `SHOPSTACK_LOG_DIR` to override it), otherwise it falls back to `<deployment-root>/.shopstack-state/logs/`. The directory is mounted into the runtime container at `/var/log/shopstack`.
 
-- `launcher.log` records host-side timestamps for prerequisite checks, runtime image builds (including Docker build output), each runtime CLI invocation and host nginx synchronization. It also records host load average, available memory and free workspace disk space at each stage.
+- `launcher.log` records host-side timestamps for prerequisite checks, runtime image build start/finish and status, each runtime CLI invocation and host nginx synchronization. It also records host load average, available memory and free workspace disk space at each stage.
 - `shopstack.log` is JSON lines from the runtime CLI. Every command start and finish, duration, exit code, subprocess call, artifact build step and download stage is recorded and flushed with `fsync` so the last completed event survives a host freeze or power loss.
 - Application entrypoint logs are written to stderr (visible through `docker logs`) and appended to `/var/www/html/var/logs/shopstack-entrypoint.log` on the persistent application data volume, with timestamps, host memory readings, load average and stage markers for database wait, PrestaShop installation, TLS synchronization and container start.
 
