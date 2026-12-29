@@ -344,3 +344,15 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented and applied to the existing `rojarand-group` deployment.
 - **Delivered:** Replaced the password-derived admin folder name with a random `admin<random>` name generated once during first startup with PHP cryptographic randomness and persisted in `/var/www/html/var/.shopstack-admin-dir` on the persistent `var` volume. The entrypoint validates the stored name, supports idempotent restarts, adopts an existing non-default admin directory when upgrading older deployments, fails clearly on missing or conflicting directories, and preserves the name across container replacement, rebuild and restore. Updated application and infrastructure documentation.
 - **Evidence:** Existing shop admin directory renamed live and persisted; `shopstack inspect` now reports `https://rojarand.ddns.net/admin1b3cc650b8f55ae7/`, and an HTTPS request to that URL returned HTTP 200 without the PrestaShop `/admin` rename security block. `pytest` (260 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 112 files); rendered entrypoint shell syntax check passed.
+
+## Backup inspection and restore credentials
+
+- **Status:** Implemented and live-verified against the `rojarand-group` SFTP backup destination.
+- **Delivered:** `backup snapshots`, `backup verify` and `restore` now accept a deployment root with `--project` and a configured `--destination` (or explicit `--repository`) and resolve an engine with the project Restic password and materialized SFTP private-key options, matching `backup init` and `backup create`. The interactive backup menu now passes the selected project destination through for snapshot listing, verification and restore instead of constructing credential-less repository overrides. Updated backup documentation and menu/CLI tests.
+- **Evidence:** Live command `shopstack backup snapshots . --project rojarand-proj-id --destination rpi1-sftp` completed without an SSH password prompt and reported `snapshots: 1`. `pytest` (263 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 112 files).
+
+## Operational acceptance harness extension
+
+- **Status:** Implemented; shell syntax checked.
+- **Delivered:** Extended `scripts/e2e-acceptance.sh` to validate the operational workflows that previously lacked end-to-end coverage: live `inspect` access output, absence of the default `admin` directory and PrestaShop login guard, persisted admin directory consistency, admin directory preservation after forced application container recreation, and local Restic backup creation, snapshot listing, repository verification and restore with project secrets. Updated `OPERATIONS.md`.
+- **Evidence:** `sh -n scripts/e2e-acceptance.sh` passed; added CLI restore project-context test covering password resolution and restore execution. `pytest` (264 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 112 files).

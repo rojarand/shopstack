@@ -36,12 +36,16 @@ The collected database dump and application archives are staged under the projec
   --project example-shop --lock locks/example-shop.lock.json \
   --destination google-drive
 
-# List and verify snapshots.
+# List and verify snapshots using a configured project destination.
+./bin/shopstack backup snapshots examples/config --project example-shop --destination remote-sftp
+./bin/shopstack backup verify examples/config --project example-shop --destination remote-sftp
+
+# Explicit repository override for ad hoc checks.
 ./bin/shopstack backup snapshots --repository sftp:user@host:/backup
 ./bin/shopstack backup verify --repository sftp:user@host:/backup
 ```
 
-For project backups, the Restic password is read from the declared project secret `RESTIC_PASSWORD`, falling back to `BACKUP_ENCRYPTION_KEY` when present in the project secret file, and otherwise from the `RESTIC_PASSWORD` environment variable. The repository is encrypted with this password.
+For project backups, and for `backup snapshots`, `backup verify` and `restore` when given a deployment root and `--project` (with `--destination` or `--repository`), the Restic password is read from the declared project secret `RESTIC_PASSWORD`, falling back to `BACKUP_ENCRYPTION_KEY` when present in the project secret file, and otherwise from the `RESTIC_PASSWORD` environment variable. For `sftp:` repositories, `BACKUP_SFTP_PRIVATE_KEY` is materialized for the Restic invocation so SSH uses key authentication with `StrictHostKeyChecking=accept-new` instead of prompting for a server password. The repository is encrypted with this password.
 
 ## Backup secrets
 
@@ -161,12 +165,16 @@ Restore is guarded:
 The restored tree contains configuration, lock, state and (when captured from a live deployment) the staged database dump and application volume archives under the state directory's `backup/staging` path. Database and volume data are restored by an operator from those artifacts using the exact recorded component versions.
 
 ```sh
-./bin/shopstack restore \
-  --repository sftp:user@host:/backup \
+./bin/shopstack restore examples/config --project example-shop \
+  --destination remote-sftp \
   --snapshot <snapshot-id> \
   --target /tmp/restored \
   --manifest .shopstack-state/example-org/example-shop/backup/backup-manifest.json \
   --approve
+
+# Explicit repository override works the same way as backup snapshots and verify.
+./bin/shopstack restore --repository sftp:user@host:/backup \
+  --snapshot <snapshot-id> --target /tmp/restored --approve
 ```
 
 ## Restic and rclone

@@ -499,3 +499,184 @@ required_secrets = ["BACKUP_KEY"]
     assert (
         "initialized repository: sftp:backup@backup.example.com:/srv/backups/shop" in captured.out
     )
+
+
+def _sftp_backup_config(tmp_path: Path) -> None:
+    import base64
+
+    from tests.support import write_config
+
+    write_config(tmp_path)
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "RESTIC_PASSWORD"
+purpose = "Backup encryption"
+
+[[secrets]]
+name = "BACKUP_SFTP_PRIVATE_KEY"
+purpose = "SFTP SSH key"
+
+[settings.backup]
+enabled = true
+schedule = "0 2 * * *"
+timezone = "UTC"
+
+[[settings.backup.destinations]]
+name = "remote"
+type = "sftp"
+user = "backup"
+host = "backup.example.test"
+path = "/srv/backups/shop"
+required_secrets = ["RESTIC_PASSWORD", "BACKUP_SFTP_PRIVATE_KEY"]
+""",
+        encoding="utf-8",
+    )
+    key = base64.b64encode(
+        b"-----BEGIN OPENSSH PRIVATE KEY-----\nFAKEKEY\n-----END OPENSSH PRIVATE KEY-----\n"
+    ).decode("ascii")
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text(
+        f"RESTIC_PASSWORD=repo-secret\nBACKUP_SFTP_PRIVATE_KEY={key}\n",
+        encoding="utf-8",
+    )
+    secrets_path.chmod(0o600)
+
+
+def test_cli_sftp_snapshots_and_verify_use_project_secrets_and_key(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from shopstack.cli import main
+
+    _sftp_backup_config(tmp_path)
+    capture = tmp_path / "restic-capture.txt"
+    restic = tmp_path / "fake-restic"
+    restic.write_text(
+        "#!/bin/sh\n"
+        "{\n"
+        '  printf "env=%s\\n" "${RESTIC_PASSWORD:-}"\n'
+        '  printf "args="\n'
+        '  for arg in "$@"; do printf "[%s]" "$arg"; done\n'
+        '  printf "\\n"\n'
+        f"}} > {capture}\n"
+        "printf '[]\\n'\n",
+        encoding="utf-8",
+    )
+    restic.chmod(0o755)
+
+    assert (
+        main(
+            [
+                "backup",
+                "snapshots",
+                str(tmp_path),
+                "--project",
+                "shop",
+                "--destination",
+                "remote",
+                "--restic-bin",
+                str(restic),
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "snapshots: 0" in captured.out
+    restic_call = capture.read_text(encoding="utf-8")
+    assert "env=repo-secret" in restic_call
+    assert "sftp:backup@backup.example.test:/srv/backups/shop" in restic_call
+    assert "sftp.args=-i " in restic_call
+    assert "IdentitiesOnly=yes" in restic_call
+    assert "StrictHostKeyChecking=accept-new" in restic_call
+
+    assert (
+        main(
+            [
+                "backup",
+                "verify",
+                str(tmp_path),
+                "--project",
+                "shop",
+                "--destination",
+                "remote",
+                "--restic-bin",
+                str(restic),
+            ]
+        )
+        == 0
+    )
+    assert "backup verified" in capsys.readouterr().out
+
+
+def test_cli_restore_with_project_context_uses_secret_password(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from shopstack.cli import main
+    from tests.support import write_config
+
+    write_config(tmp_path)
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "RESTIC_PASSWORD"
+purpose = "Backup encryption"
+""",
+        encoding="utf-8",
+    )
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text("RESTIC_PASSWORD=restore-secret\n", encoding="utf-8")
+    secrets_path.chmod(0o600)
+    capture = tmp_path / "restore-env.txt"
+    restic = tmp_path / "fake-restic"
+    restic.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s" "${{RESTIC_PASSWORD:-}}" > {capture}\n'
+        'case "$*" in\n'
+        '  *" snapshots --json"*) printf \'[{"id":"snap-1","time":"t","hostname":"h"}]\' ;;\n'
+        '  *" restore "*) \n'
+        '    prev=""\n'
+        '    for arg in "$@"; do\n'
+        '      if [ "$prev" = "--target" ]; then\n'
+        '        mkdir -p "$arg"\n'
+        '        printf ok > "$arg/restored.txt"\n'
+        "      fi\n"
+        '      prev="$arg"\n'
+        "    done\n"
+        "    ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    restic.chmod(0o755)
+    target = tmp_path / "restored"
+
+    assert (
+        main(
+            [
+                "restore",
+                str(tmp_path),
+                "--project",
+                "shop",
+                "--repository",
+                "/tmp/repo",
+                "--snapshot",
+                "snap-1",
+                "--target",
+                str(target),
+                "--approve",
+                "--restic-bin",
+                str(restic),
+            ]
+        )
+        == 0
+    )
+
+    captured = capsys.readouterr()
+    assert "verified=True" in captured.out
+    assert capture.read_text(encoding="utf-8") == "restore-secret"
+    assert (target / "restored.txt").read_text(encoding="utf-8") == "ok"

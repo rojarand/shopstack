@@ -45,9 +45,17 @@ cd "$WORK"
     --name "E2E Shop" \
     --domain e2e.example.test
 
+cat >> projects/e2e-shop/project.toml <<'EOF'
+
+[[secrets]]
+name = "RESTIC_PASSWORD"
+purpose = "Encryption password for Restic backup repositories; keep it to restore backups"
+EOF
+
 cat > projects/e2e-shop/secrets.env <<EOF
 DATABASE_PASSWORD=${E2E_DATABASE_PASSWORD:-e2e-database-password}
 ADMIN_PASSWORD=${E2E_ADMIN_PASSWORD:-e2e-administrator-password}
+RESTIC_PASSWORD=${E2E_RESTIC_PASSWORD:-e2e-restic-password}
 EOF
 chmod 600 projects/e2e-shop/secrets.env
 
@@ -82,5 +90,111 @@ if command -v curl >/dev/null 2>&1; then
         wait_for_http "http://127.0.0.1:${PORT}/"
     fi
     wait_for_http "http://127.0.0.1/" -H "Host: e2e.example.test"
+else
+    echo "warning: curl unavailable; skipping HTTP shop readiness check" >&2
 fi
+
+STATE_COMPOSE="$WORK/.shopstack-state/e2e-org/e2e-shop/compose.yaml"
+
+compose() {
+    if docker info >/dev/null 2>&1; then
+        docker compose "$@"
+    else
+        sudo docker compose "$@"
+    fi
+}
+
+INSPECT=$("$REPO_ROOT/bin/shopstack" inspect . --project e2e-shop)
+printf '%s\n' "$INSPECT"
+ADMIN_URL=$(printf '%s\n' "$INSPECT" | sed -n 's/^  Admin: //p' | head -n 1)
+case "$ADMIN_URL" in
+    http://*|https://*) ;;
+    *)
+        echo "error: inspect did not report a usable admin URL: $ADMIN_URL" >&2
+        exit 1
+        ;;
+esac
+ADMIN_DIR=$("$REPO_ROOT/bin/shopstack" inspect . --project e2e-shop --fields-only \
+    | sed -n 's/^  admin directory: //p')
+case "$ADMIN_DIR" in
+    admin|"")
+        echo "error: admin directory is missing or still default: $ADMIN_DIR" >&2
+        exit 1
+        ;;
+esac
+PERSISTED_ADMIN_DIR=$(
+    compose --env-file projects/e2e-shop/secrets.env -f "$STATE_COMPOSE" \
+        -p e2e-org-e2e-shop exec -T app cat /var/www/html/var/.shopstack-admin-dir \
+        | tr -d '\r\n'
+)
+if [ "$PERSISTED_ADMIN_DIR" != "$ADMIN_DIR" ]; then
+    echo "error: persisted admin directory '$PERSISTED_ADMIN_DIR' != '$ADMIN_DIR'" >&2
+    exit 1
+fi
+
+if command -v curl >/dev/null 2>&1; then
+    ADMIN_CODE=$(curl -sS -o "$WORK/admin-login.html" -w '%{http_code}' \
+        -H "Host: e2e.example.test" \
+        "http://127.0.0.1:${PORT}/${ADMIN_DIR}/")
+    case "$ADMIN_CODE" in
+        200|302|303) ;;
+        *)
+            echo "error: admin login page returned HTTP $ADMIN_CODE" >&2
+            exit 1
+            ;;
+    esac
+    if grep -q "renamed the /admin folder" "$WORK/admin-login.html"; then
+        echo "error: admin login is blocked by PrestaShop default /admin guard" >&2
+        exit 1
+    fi
+fi
+
+# Recreate the application container and verify the admin name survives.
+compose --env-file projects/e2e-shop/secrets.env -f "$STATE_COMPOSE" \
+    -p e2e-org-e2e-shop up -d --force-recreate --no-deps app
+if command -v curl >/dev/null 2>&1; then
+    if [ -n "$PORT" ]; then
+        wait_for_http "http://127.0.0.1:${PORT}/"
+    fi
+    wait_for_http "http://127.0.0.1/" -H "Host: e2e.example.test"
+else
+    sleep 10
+fi
+ADMIN_DIR_AFTER=$("$REPO_ROOT/bin/shopstack" inspect . --project e2e-shop --fields-only \
+    | sed -n 's/^  admin directory: //p')
+if [ "$ADMIN_DIR_AFTER" != "$ADMIN_DIR" ]; then
+    echo "error: admin directory changed after container recreation" >&2
+    exit 1
+fi
+
+# Exercise local Restic backup, snapshot listing, verification and restore.
+BACKUP_ROOT=/workspace
+BACKUP_REPO=/workspace/e2e-backup-repo
+"$REPO_ROOT/bin/shopstack" backup init "$BACKUP_ROOT" \
+    --project e2e-shop --repository "$BACKUP_REPO"
+"$REPO_ROOT/bin/shopstack" backup create "$BACKUP_ROOT" \
+    --project e2e-shop --lock /workspace/locks/e2e-shop.lock.json \
+    --repository "$BACKUP_REPO"
+MANIFEST="$WORK/.shopstack-state/e2e-org/e2e-shop/backup/backup-manifest.json"
+SNAPSHOT_ID=$(sed -n 's/.*"snapshot_id": "\([^"]*\)".*/\1/p' "$MANIFEST" | head -n 1)
+if [ -z "$SNAPSHOT_ID" ]; then
+    echo "error: backup manifest does not contain a snapshot id" >&2
+    exit 1
+fi
+SNAPSHOTS=$("$REPO_ROOT/bin/shopstack" backup snapshots "$BACKUP_ROOT" \
+    --project e2e-shop --repository "$BACKUP_REPO")
+printf '%s\n' "$SNAPSHOTS"
+printf '%s\n' "$SNAPSHOTS" | grep -q "$SNAPSHOT_ID"
+"$REPO_ROOT/bin/shopstack" backup verify "$BACKUP_ROOT" \
+    --project e2e-shop --repository "$BACKUP_REPO"
+"$REPO_ROOT/bin/shopstack" restore "$BACKUP_ROOT" \
+    --project e2e-shop --repository "$BACKUP_REPO" \
+    --snapshot "$SNAPSHOT_ID" --target /workspace/e2e-restored \
+    --manifest /workspace/.shopstack-state/e2e-org/e2e-shop/backup/backup-manifest.json \
+    --approve
+if ! find "$WORK/e2e-restored" -path '*/projects/e2e-shop/project.toml' | grep -q .; then
+    echo "error: restored tree does not contain the project configuration" >&2
+    exit 1
+fi
+
 echo "e2e acceptance flow completed"

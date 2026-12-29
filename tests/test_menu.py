@@ -812,3 +812,72 @@ def test_guided_backup_configuration_can_stop_after_failed_repository_initializa
     ]
     rendered = "\n".join(output)
     assert "Backup configuration saved, but repository initialization failed." in rendered
+
+
+def test_menu_backup_snapshots_uses_project_destination(tmp_path: Path) -> None:
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    calls: list[list[str]] = []
+    input_values = iter(["5", "2", "", "10"])
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=lambda _line: None,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [
+        [
+            "backup",
+            "snapshots",
+            str(tmp_path),
+            "--project",
+            "shop",
+            "--destination",
+            "remote",
+        ]
+    ]
+
+
+def test_menu_restore_uses_project_destination(tmp_path: Path) -> None:
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    calls: list[list[str]] = []
+    input_values = iter(["5", "4", "", "snap-1", "/tmp/restore-target", "", "10"])
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=lambda _line: None,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [
+        [
+            "restore",
+            str(tmp_path),
+            "--project",
+            "shop",
+            "--destination",
+            "remote",
+            "--snapshot",
+            "snap-1",
+            "--target",
+            "/tmp/restore-target",
+        ]
+    ]

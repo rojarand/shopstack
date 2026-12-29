@@ -77,7 +77,7 @@ The menu also includes `Clean up a shop deployment`, which requires typing the p
 10. Install the certificate renewal schedule as documented in [Renewal schedule and host reload](TLS.md#renewal-schedule-and-host-reload).
 11. Install the backup schedule as documented in [Scheduled backups](BACKUP.md#scheduled-backups).
 
-A disposable live acceptance harness is available at `scripts/e2e-acceptance.sh`.
+A disposable live acceptance harness is available at `scripts/e2e-acceptance.sh`. It builds and deploys a new shop, checks shop readiness, live inspection, the secured admin login page and admin directory persistence across container recreation, then exercises local Restic backup, snapshot listing, verification and restore.
 
 ## 3. Operating model
 

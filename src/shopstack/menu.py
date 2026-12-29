@@ -1241,10 +1241,10 @@ class MenuApp:
     def _select_repository(
         self,
         config: ResolvedConfiguration | None = None,
-    ) -> tuple[str, str | None] | None:
+    ) -> tuple[str, str | None, ResolvedConfiguration | None] | None:
         if config is None:
             if not self._confirm("Use a project's configured destination?", default=True):
-                return self._ask("Restic repository URL"), None
+                return self._ask("Restic repository URL"), None, None
             config = self._select_project()
             if config is None:
                 return None
@@ -1252,7 +1252,7 @@ class MenuApp:
         if destinations:
             if len(destinations) == 1:
                 destination = destinations[0]
-                return destination_repository_url(destination), destination.name
+                return destination_repository_url(destination), destination.name, config
             self._output("Backup destinations:")
             for index, destination in enumerate(destinations, start=1):
                 self._output(f"  {index}. {destination.name} ({destination.type})")
@@ -1260,9 +1260,9 @@ class MenuApp:
                 raw = self._ask("Select destination number or name")
                 for index, destination in enumerate(destinations, start=1):
                     if raw == str(index) or raw == destination.name:
-                        return destination_repository_url(destination), destination.name
+                        return destination_repository_url(destination), destination.name, config
                 self._output("Select a listed destination number or name.")
-        return self._ask("Restic repository URL"), None
+        return self._ask("Restic repository URL"), None, config
 
     def _backup_create(self) -> int:
         config = self._select_project()
@@ -1272,7 +1272,7 @@ class MenuApp:
         selected = self._select_repository(config)
         if selected is None:
             return 0
-        repository, destination_name = selected
+        repository, destination_name, _selected_config = selected
         argv = [
             "backup",
             "create",
@@ -1296,28 +1296,38 @@ class MenuApp:
         selected = self._select_repository()
         if selected is None:
             return 0
-        repository, _name = selected
+        repository, destination_name, config = selected
         command = "verify" if verify else "snapshots"
-        self._run(["backup", command, "--repository", repository])
+        argv = ["backup", command]
+        if config is not None:
+            argv.extend([str(self.root), "--project", config.project_id])
+            if destination_name is not None:
+                argv.extend(["--destination", destination_name])
+            else:
+                argv.extend(["--repository", repository])
+        else:
+            argv.extend(["--repository", repository])
+        self._run(argv)
         return 0
 
     def _backup_restore(self) -> int:
         selected = self._select_repository()
         if selected is None:
             return 0
-        repository, _name = selected
+        repository, destination_name, config = selected
         snapshot = self._ask("Snapshot id")
         target = self._ask("Restore target directory")
         manifest = self._ask("Backup manifest path (optional)", required=False)
-        argv = [
-            "restore",
-            "--repository",
-            repository,
-            "--snapshot",
-            snapshot,
-            "--target",
-            target,
-        ]
+        argv = ["restore"]
+        if config is not None:
+            argv.extend([str(self.root), "--project", config.project_id])
+            if destination_name is not None:
+                argv.extend(["--destination", destination_name])
+            else:
+                argv.extend(["--repository", repository])
+        else:
+            argv.extend(["--repository", repository])
+        argv.extend(["--snapshot", snapshot, "--target", target])
         if manifest:
             argv.extend(["--manifest", manifest])
         self._run(argv)

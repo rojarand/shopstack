@@ -669,16 +669,48 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run scheduled backups immediately regardless of schedule.",
     )
 
-    verify_parser = backup_subparsers.add_parser("verify", help="Verify a backup repository.")
-    verify_parser.add_argument("--repository", required=True, help="Restic repository URL.")
-    verify_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
-
-    snapshots_parser = backup_subparsers.add_parser("snapshots", help="List backup snapshots.")
-    snapshots_parser.add_argument("--repository", required=True, help="Restic repository URL.")
-    snapshots_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
+    for command_name, help_text in (
+        ("verify", "Verify a backup repository."),
+        ("snapshots", "List backup snapshots."),
+    ):
+        subparser = backup_subparsers.add_parser(command_name, help=help_text)
+        subparser.add_argument(
+            "root",
+            nargs="?",
+            default=Path("."),
+            type=Path,
+            help="Configuration repository root (default: current directory).",
+        )
+        subparser.add_argument(
+            "--project",
+            dest="project_id",
+            help="Project identifier. Required when the repository has multiple projects.",
+        )
+        subparser.add_argument(
+            "--destination",
+            help="Configured backup destination name to use.",
+        )
+        subparser.add_argument("--repository", help="Restic repository URL.")
+        subparser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
 
     restore_parser = subparsers.add_parser("restore", help="Restore a backup.")
-    restore_parser.add_argument("--repository", required=True, help="Restic repository URL.")
+    restore_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    restore_parser.add_argument(
+        "--project",
+        dest="project_id",
+        help="Project identifier. Required when the repository has multiple projects.",
+    )
+    restore_parser.add_argument(
+        "--destination",
+        help="Configured backup destination name to use.",
+    )
+    restore_parser.add_argument("--repository", help="Restic repository URL.")
     restore_parser.add_argument("--snapshot", required=True, help="Snapshot identifier.")
     restore_parser.add_argument(
         "--target", required=True, type=Path, help="Restore target directory."
@@ -1737,6 +1769,25 @@ def _project_backup_engine(
         )
 
 
+@contextmanager
+def _resolved_backup_engine(
+    args: argparse.Namespace,
+) -> Iterator[tuple[ResticEngine, str | None]]:
+    """Yield an engine with project secrets and destination resolution when configured."""
+    repository = getattr(args, "repository", None)
+    destination = getattr(args, "destination", None)
+    project_id = getattr(args, "project_id", None)
+    root = Path(getattr(args, "root", Path(".")))
+    use_project_context = project_id is not None or destination is not None or repository is None
+    if not use_project_context:
+        yield _backup_engine(args), None
+        return
+    loaded = _load_single(root, project_id)
+    resolved_repository, destination_name = _resolve_backup_repository(loaded.config, args)
+    with _project_backup_engine(args, resolved_repository, loaded) as engine:
+        yield engine, destination_name
+
+
 def _backup_paths(
     args: argparse.Namespace,
     configuration: ResolvedConfiguration,
@@ -1979,32 +2030,22 @@ def _run_backup(args: argparse.Namespace) -> int:
         if args.backup_command == "run-scheduled":
             return _run_backup_scheduled(args)
         if args.backup_command in ("init", "verify", "snapshots"):
-            if args.backup_command == "init" and args.repository is None:
-                loaded = _load_single(args.root, args.project_id)
-                repository, destination_name = _resolve_backup_repository(
-                    loaded.config,
-                    args,
-                )
-                with _project_backup_engine(args, repository, loaded) as engine:
+            with _resolved_backup_engine(args) as (engine, destination_name):
+                if args.backup_command == "init":
                     engine.init()
-                if destination_name is not None:
-                    print(f"destination: {destination_name}")
-                print(f"initialized repository: {repository}")
+                    if destination_name is not None:
+                        print(f"destination: {destination_name}")
+                    print(f"initialized repository: {engine.repository}")
+                    return 0
+                if args.backup_command == "verify":
+                    engine.check()
+                    print("backup verified")
+                    return 0
+                snapshots = engine.snapshots()
+                for snapshot in snapshots:
+                    print(f"  {snapshot.id}  {snapshot.time}  {snapshot.hostname}")
+                print(f"snapshots: {len(snapshots)}")
                 return 0
-            engine = _backup_engine(args)
-            if args.backup_command == "init":
-                engine.init()
-                print(f"initialized repository: {args.repository}")
-                return 0
-            if args.backup_command == "verify":
-                engine.check()
-                print("backup verified")
-                return 0
-            snapshots = engine.snapshots()
-            for snapshot in snapshots:
-                print(f"  {snapshot.id}  {snapshot.time}  {snapshot.hostname}")
-            print(f"snapshots: {len(snapshots)}")
-            return 0
 
         loaded = _load_single(args.root, args.project_id)
         configuration = loaded.config
@@ -2066,18 +2107,18 @@ def _interactive_restore_confirm() -> Callable[[RestorePlan], bool] | None:
 
 def _run_restore(args: argparse.Namespace) -> int:
     try:
-        engine = _backup_engine(args)
-        service = RestoreService(engine)
-        manifest = load_manifest(Path(args.manifest)) if args.manifest else None
-        plan = service.plan(args.snapshot, str(args.target), manifest=manifest)
-        _print_restore_plan(plan)
-        provenance = service.restore(
-            args.snapshot,
-            str(args.target),
-            manifest=manifest,
-            approve=args.approve,
-            confirm=_interactive_restore_confirm(),
-        )
+        with _resolved_backup_engine(args) as (engine, _destination_name):
+            service = RestoreService(engine)
+            manifest = load_manifest(Path(args.manifest)) if args.manifest else None
+            plan = service.plan(args.snapshot, str(args.target), manifest=manifest)
+            _print_restore_plan(plan)
+            provenance = service.restore(
+                args.snapshot,
+                str(args.target),
+                manifest=manifest,
+                approve=args.approve,
+                confirm=_interactive_restore_confirm(),
+            )
     except _CLI_ERRORS as exc:
         _print_error(exc)
         return 1
