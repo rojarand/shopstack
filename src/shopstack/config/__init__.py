@@ -1,6 +1,11 @@
 """Configuration schemas, deterministic loading and secret-file validation."""
 
-from shopstack.config.edit import configure_backup, enable_tls
+from shopstack.config.edit import (
+    BackupDestinationEdit,
+    configure_backup,
+    configure_backup_destinations,
+    enable_tls,
+)
 from shopstack.config.errors import ConfigurationError, Diagnostic
 from shopstack.config.loader import LoadedConfiguration, load_configuration
 from shopstack.config.models import (
@@ -20,6 +25,7 @@ from shopstack.config.secrets import (
 )
 
 __all__ = [
+    "BackupDestinationEdit",
     "ConfigurationError",
     "Diagnostic",
     "GlobalConfig",
@@ -30,6 +36,7 @@ __all__ = [
     "SecretFile",
     "Settings",
     "configure_backup",
+    "configure_backup_destinations",
     "enable_tls",
     "generate_secret_value",
     "init_project",

@@ -1696,6 +1696,21 @@ def _backup_engine(args: argparse.Namespace) -> ResticEngine:
     return ResticEngine(args.repository, restic_bin=args.restic_bin)
 
 
+def _resolve_backup_destination(
+    configuration: ResolvedConfiguration,
+    destination_name: str,
+) -> tuple[str, str]:
+    for destination in configuration.settings.backup.destinations:
+        if destination.name == destination_name:
+            return destination_repository_url(destination), destination.name
+    available = ", ".join(
+        destination.name for destination in configuration.settings.backup.destinations
+    )
+    raise BackupError(
+        f"backup destination '{destination_name}' is not configured; available: {available}"
+    )
+
+
 def _resolve_backup_repository(
     configuration: ResolvedConfiguration,
     args: argparse.Namespace,
@@ -1712,13 +1727,7 @@ def _resolve_backup_repository(
             "settings.backup.destinations"
         )
     if args.destination is not None:
-        for destination in destinations:
-            if destination.name == args.destination:
-                return destination_repository_url(destination), destination.name
-        available = ", ".join(destination.name for destination in destinations)
-        raise BackupError(
-            f"backup destination '{args.destination}' is not configured; available: {available}"
-        )
+        return _resolve_backup_destination(configuration, args.destination)
     if len(destinations) == 1:
         destination = destinations[0]
         return destination_repository_url(destination), destination.name
@@ -1727,6 +1736,28 @@ def _resolve_backup_repository(
         f"multiple backup destinations are configured; select one with --destination "
         f"(available: {available})"
     )
+
+
+def _resolve_backup_destinations(
+    configuration: ResolvedConfiguration,
+    args: argparse.Namespace,
+) -> list[tuple[str, str | None]]:
+    if args.repository is not None and args.destination is not None:
+        raise BackupError("--repository and --destination cannot be used together")
+    if args.repository is not None:
+        return [(str(args.repository), None)]
+
+    destinations = configuration.settings.backup.destinations
+    if not destinations:
+        raise BackupError(
+            "no backup destination is configured; pass --repository or configure "
+            "settings.backup.destinations"
+        )
+    if args.destination is not None:
+        return [_resolve_backup_destination(configuration, args.destination)]
+    return [
+        (destination_repository_url(destination), destination.name) for destination in destinations
+    ]
 
 
 @contextmanager
@@ -2023,7 +2054,7 @@ def _run_backup(args: argparse.Namespace) -> int:
 
         loaded = _load_single(args.root, args.project_id)
         configuration = loaded.config
-        repository, destination_name = _resolve_backup_repository(configuration, args)
+        destinations = _resolve_backup_destinations(configuration, args)
         lock = load_lock(args.lock)
         if (lock.project.organisation_id, lock.project.project_id) != (
             configuration.organisation_id,
@@ -2032,28 +2063,43 @@ def _run_backup(args: argparse.Namespace) -> int:
             raise VersioningError("lock does not match the selected project")
 
         state_dir = _state_dir(args) / configuration.organisation_id / configuration.project_id
+        created: list[tuple[str | None, BackupManifest, Path]] = []
+        status = 0
         with _backup_live_data(args, loaded, configuration, lock, state_dir) as datasets:
-            manifest, manifest_path = _create_backup_snapshot(
-                args,
-                loaded,
-                configuration,
-                lock,
-                args.lock,
-                state_dir,
-                repository,
-                "backup-manifest.json",
-                datasets,
-            )
+            for repository, destination_name in destinations:
+                manifest_filename = (
+                    "backup-manifest.json"
+                    if len(destinations) == 1
+                    else f"backup-manifest-{destination_name or 'repository'}.json"
+                )
+                try:
+                    manifest, manifest_path = _create_backup_snapshot(
+                        args,
+                        loaded,
+                        configuration,
+                        lock,
+                        args.lock,
+                        state_dir,
+                        repository,
+                        manifest_filename,
+                        datasets,
+                    )
+                except _CLI_ERRORS as exc:
+                    _print_error(exc)
+                    status = 1
+                    continue
+                created.append((destination_name, manifest, manifest_path))
     except _CLI_ERRORS as exc:
         _print_error(exc)
         return 1
 
-    if destination_name is not None:
-        print(f"destination: {destination_name}")
-    print(f"backup created: {manifest.snapshot_id}")
-    print(f"datasets: {', '.join(manifest.datasets)}")
-    print(f"manifest recorded: {manifest_path}")
-    return 0
+    for destination_name, manifest, manifest_path in created:
+        if destination_name is not None:
+            print(f"destination: {destination_name}")
+        print(f"backup created: {manifest.snapshot_id}")
+        print(f"datasets: {', '.join(manifest.datasets)}")
+        print(f"manifest recorded: {manifest_path}")
+    return status
 
 
 def _print_restore_plan(plan: RestorePlan) -> None:

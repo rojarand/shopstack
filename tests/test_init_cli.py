@@ -300,3 +300,57 @@ def test_enable_tls_rejects_invalid_email_without_modifying_project(tmp_path: Pa
         enable_tls(tmp_path, "shop", email="rojarand.ddns.net")
 
     assert project_path.read_text(encoding="utf-8") == original
+
+
+def test_config_edit_helpers_support_multiple_backup_destinations(tmp_path: Path) -> None:
+    from shopstack.config import (
+        BackupDestinationEdit,
+        configure_backup_destinations,
+        init_project,
+        load_configuration,
+    )
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    configure_backup_destinations(
+        tmp_path,
+        "shop",
+        destinations=[
+            BackupDestinationEdit(
+                name="remote-sftp",
+                destination_type="sftp",
+                user="backup",
+                host="backup.example.test",
+                path="/srv/backups/shop",
+                required_secrets=("RESTIC_PASSWORD", "BACKUP_SFTP_PRIVATE_KEY"),
+            ),
+            BackupDestinationEdit(
+                name="google-drive",
+                destination_type="google-drive",
+                remote="gdrive",
+                path="shopstack/shop",
+                required_secrets=("RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"),
+            ),
+        ],
+        schedule="0 3 * * *",
+        timezone="UTC",
+    )
+
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    destinations = config.settings.backup.destinations
+    assert [destination.name for destination in destinations] == [
+        "remote-sftp",
+        "google-drive",
+    ]
+    assert [destination.type for destination in destinations] == ["sftp", "google-drive"]
+    assert {secret.name for secret in config.secrets} >= {
+        "RESTIC_PASSWORD",
+        "BACKUP_SFTP_PRIVATE_KEY",
+        "GOOGLE_DRIVE_CREDENTIALS",
+    }

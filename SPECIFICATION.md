@@ -113,6 +113,9 @@ Initial backup destinations MUST include:
 - Scheduled backups MUST run non-interactively from configuration, use each project's declared schedule, timezone and destinations, and avoid duplicate execution for the same schedule slot.
 - Backup failure MUST be reported.
 - A single common backup engine SHOULD support both initial destinations. Restic is the proposed initial candidate, pending validation.
+- Every backup MUST identify the project, snapshot, deployment lock digest, exact component versions and collected datasets required for restoration.
+- Project secret files MUST NOT be included in ordinary backup snapshots; the secret material required for recovery MUST be preserved separately in secure encrypted storage.
+- Documentation MUST define a recovery kit containing everything required to restore a project: the backup repository and credentials, encryption material, project secrets, desired configuration and deployment lock, customisation source, backup manifest, and either the immutable application artifact or reproducible build inputs.
 
 ## 10. Restoration
 
@@ -123,6 +126,13 @@ Initial backup destinations MUST include:
 - Restore MUST verify infrastructure and application health.
 - Restore MUST record provenance.
 - Restore MUST stop if required versions are unavailable or the target platform is incompatible.
+- Restore MUST distinguish non-destructive extraction of backup files to a target folder from destructive recovery of a running deployment.
+- Restore MUST verify that all required restoration artifacts are present before modifying a running deployment, including the database dump, application volume archives, deployment lock and compatibility manifest.
+- Restore MUST validate that the deployment lock recorded in the selected snapshot is compatible with the running deployment and MUST refuse incompatible snapshots rather than silently upgrading or downgrading components.
+- Live recovery MUST stop the application service before replacing persistent application data, restore the database and persistent application volumes, restart the application service and verify application health afterward.
+- Restoration of persistent application data MUST preserve application identity, including the secured PrestaShop admin directory name.
+- Live recovery MUST require explicit destructive confirmation and MUST report where restored files were saved.
+- Documentation MUST include an operator procedure for saving the recovery kit outside the production host and for testing restoration before relying on it.
 
 ## 11. Secrets and security
 

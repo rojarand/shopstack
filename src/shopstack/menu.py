@@ -17,9 +17,10 @@ from shopstack.backup import (
 )
 from shopstack.cleanup import CleanupIdentity, known_cleanup_identities
 from shopstack.config import (
+    BackupDestinationEdit,
     ConfigurationError,
     ResolvedConfiguration,
-    configure_backup,
+    configure_backup_destinations,
     enable_tls,
     generate_secret_value,
     load_configuration,
@@ -799,89 +800,133 @@ class MenuApp:
         self,
         config: ResolvedConfiguration,
     ) -> ResolvedConfiguration | None:
-        previous_type: str | None = None
-        previous: dict[str, str] = {}
+        previous_choice: str | None = None
+        previous: dict[str, dict[str, str]] = {}
+        for existing_destination in config.settings.backup.destinations:
+            entry = {
+                "name": existing_destination.name,
+                "path": existing_destination.path or "",
+            }
+            if existing_destination.type == "sftp":
+                entry["user"] = existing_destination.user or "backup"
+                entry["host"] = existing_destination.host or ""
+            else:
+                entry["remote"] = existing_destination.remote or "gdrive"
+            previous[existing_destination.type] = entry
+        existing_types = set(previous)
+        if {"sftp", "google-drive"} <= existing_types:
+            previous_choice = "3"
+        elif "google-drive" in existing_types:
+            previous_choice = "2"
+        elif "sftp" in existing_types:
+            previous_choice = "1"
+        previous_schedule = config.settings.backup.schedule
+        previous_timezone = config.settings.backup.timezone
         force_secrets: set[str] = set()
         while True:
-            self._output("Choose backup destination type:")
-            self._output("  1. sftp (remote Linux host over SSH)")
-            self._output("  2. google-drive (Google Drive through rclone)")
-            default_choice = "2" if previous_type == "google-drive" else "1"
+            self._output("Choose where backups should be stored:")
+            self._output("  1. sftp only (remote Linux host over SSH)")
+            self._output("  2. google-drive only (Google Drive through rclone)")
+            self._output("  3. both sftp and google-drive")
+            default_choice = previous_choice or "1"
             while True:
-                choice = self._ask("Destination type", default=default_choice)
+                choice = self._ask("Backup storage", default=default_choice)
                 if choice in {"1", "sftp"}:
-                    destination_type = "sftp"
-                    default_name = "remote-sftp"
+                    destination_types = ["sftp"]
                     break
                 if choice in {"2", "google-drive", "google"}:
-                    destination_type = "google-drive"
-                    default_name = "google-drive"
+                    destination_types = ["google-drive"]
                     break
-                self._output("Enter 1 or 2.")
-            previous_type = destination_type
-            name = self._ask_identifier(
-                "Destination name",
-                default=previous.get("name", default_name),
+                if choice in {"3", "both"}:
+                    destination_types = ["sftp", "google-drive"]
+                    break
+                self._output("Enter 1, 2 or 3.")
+            previous_choice = (
+                "3"
+                if len(destination_types) == 2
+                else ("2" if destination_types[0] == "google-drive" else "1")
             )
-            remote: str | None = None
-            user: str | None = None
-            host: str | None = None
-            if destination_type == "sftp":
-                user = self._ask("SFTP user", default=previous.get("user", "backup"))
-                host = self._ask("SFTP host", default=previous.get("host"))
-                path = self._ask(
-                    "SFTP backup path",
-                    default=previous.get("path", f"/srv/backups/{config.project_id}"),
+            edits: list[BackupDestinationEdit] = []
+            required_secrets_all: list[str] = []
+            for destination_type in destination_types:
+                prev = previous.get(destination_type, {})
+                default_name = "remote-sftp" if destination_type == "sftp" else "google-drive"
+                name = self._ask_identifier(
+                    "Destination name",
+                    default=prev.get("name", default_name),
                 )
-                required_secrets = ["RESTIC_PASSWORD", "BACKUP_SFTP_PRIVATE_KEY"]
-            else:
-                remote = self._ask(
-                    "rclone remote name",
-                    default=previous.get("remote", "gdrive"),
+                remote: str | None = None
+                user: str | None = None
+                host: str | None = None
+                if destination_type == "sftp":
+                    user = self._ask("SFTP user", default=prev.get("user", "backup"))
+                    host = self._ask("SFTP host", default=prev.get("host"))
+                    path = self._ask(
+                        "SFTP backup path",
+                        default=prev.get("path", f"/srv/backups/{config.project_id}"),
+                    )
+                    required_secrets = ["RESTIC_PASSWORD", "BACKUP_SFTP_PRIVATE_KEY"]
+                    previous[destination_type] = {
+                        "name": name,
+                        "user": user,
+                        "host": host,
+                        "path": path,
+                    }
+                else:
+                    remote = self._ask(
+                        "rclone remote name",
+                        default=prev.get("remote", "gdrive"),
+                    )
+                    path = self._ask(
+                        "Google Drive backup path",
+                        default=prev.get("path", f"shopstack/{config.project_id}"),
+                    )
+                    required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
+                    previous[destination_type] = {
+                        "name": name,
+                        "remote": remote,
+                        "path": path,
+                    }
+                edits.append(
+                    BackupDestinationEdit(
+                        name=name,
+                        destination_type=destination_type,
+                        path=path,
+                        required_secrets=tuple(required_secrets),
+                        remote=remote,
+                        user=user,
+                        host=host,
+                    )
                 )
-                path = self._ask(
-                    "Google Drive backup path",
-                    default=previous.get("path", f"shopstack/{config.project_id}"),
-                )
-                required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
+                for secret_name in required_secrets:
+                    if secret_name not in required_secrets_all:
+                        required_secrets_all.append(secret_name)
             schedule = self._ask(
                 "Backup cron schedule",
-                default=previous.get("schedule", "0 2 * * *"),
+                default=previous_schedule or "0 2 * * *",
             )
             timezone = self._ask(
                 "Backup timezone",
-                default=previous.get("timezone", "UTC"),
+                default=previous_timezone or "UTC",
             )
-            previous = {
-                "name": name,
-                "path": path,
-                "schedule": schedule,
-                "timezone": timezone,
-            }
-            if remote is not None:
-                previous["remote"] = remote
-            if user is not None:
-                previous["user"] = user
-            if host is not None:
-                previous["host"] = host
+            previous_schedule = schedule
+            previous_timezone = timezone
             try:
-                configure_backup(
+                configure_backup_destinations(
                     self.root,
                     config.project_id,
-                    destination_name=name,
-                    destination_type=destination_type,
-                    remote=remote,
-                    user=user,
-                    host=host,
-                    path=path,
+                    destinations=edits,
                     schedule=schedule,
                     timezone=timezone,
-                    required_secrets=required_secrets,
                 )
             except ConfigurationError as exc:
                 self._output(f"error: {exc}")
                 return None
-            self._ensure_named_secrets(config, required_secrets, force=force_secrets)
+            self._ensure_named_secrets(
+                config,
+                required_secrets_all,
+                force=force_secrets,
+            )
             force_secrets = set()
             updated = self._project_config(config.project_id)
             if updated is None:
@@ -898,23 +943,32 @@ class MenuApp:
             ):
                 self._output("Correct the backup settings and try again.")
                 continue
-            if self._run(
-                [
-                    "backup",
-                    "init",
-                    str(self.root),
-                    "--project",
-                    updated.project_id,
-                    "--destination",
-                    name,
-                ]
-            ):
-                self._output(f"Backup repository initialized for destination '{name}'.")
+            failed: list[str] = []
+            for destination in edits:
+                if self._run(
+                    [
+                        "backup",
+                        "init",
+                        str(self.root),
+                        "--project",
+                        updated.project_id,
+                        "--destination",
+                        destination.name,
+                    ]
+                ):
+                    self._output(
+                        f"Backup repository initialized for destination '{destination.name}'."
+                    )
+                else:
+                    failed.append(destination.name)
+            if not failed:
                 return updated
             self._output(
                 "Backup repository initialization failed. Check the SFTP/rclone destination "
                 "settings and credentials."
             )
+            if len(failed) > 1:
+                self._output(f"  Failed destinations: {', '.join(failed)}")
             if not self._confirm(
                 "Retry backup configuration with corrected values?",
                 default=True,
@@ -926,7 +980,7 @@ class MenuApp:
                 return updated
             force_secrets = {
                 secret_name
-                for secret_name in required_secrets
+                for secret_name in required_secrets_all
                 if secret_name in {"BACKUP_SFTP_PRIVATE_KEY", "GOOGLE_DRIVE_CREDENTIALS"}
             }
 
@@ -1277,10 +1331,6 @@ class MenuApp:
         if config is None:
             return 0
         lock_path = self._lock_path(config, must_exist=True)
-        selected = self._select_repository(config)
-        if selected is None:
-            return 0
-        repository, destination_name, _selected_config = selected
         argv = [
             "backup",
             "create",
@@ -1290,13 +1340,36 @@ class MenuApp:
             "--lock",
             str(lock_path),
         ]
-        # If a configured destination was selected, prefer its name; otherwise
-        # pass the explicit repository override.
-        destination_names = {item.name for item in config.settings.backup.destinations}
-        if destination_name is not None and destination_name in destination_names:
-            argv.extend(["--destination", destination_name])
-        else:
+        destinations = config.settings.backup.destinations
+        if not destinations:
+            repository = self._ask("Restic repository URL")
             argv.extend(["--repository", repository])
+        elif len(destinations) == 1:
+            argv.extend(["--destination", destinations[0].name])
+        else:
+            names = ", ".join(destination.name for destination in destinations)
+            self._output("Where should the backup be stored?")
+            self._output(f"  1. All configured destinations ({names})")
+            for index, destination in enumerate(destinations, start=2):
+                self._output(f"  {index}. {destination.name} ({destination.type})")
+            while True:
+                raw = self._ask("Select destination number or name", default="1")
+                if raw in {"1", "all"}:
+                    break
+                matched = next(
+                    (
+                        destination
+                        for index, destination in enumerate(destinations, start=2)
+                        if raw == str(index) or raw == destination.name
+                    ),
+                    None,
+                )
+                if matched is not None:
+                    argv.extend(["--destination", matched.name])
+                    break
+                self._output(
+                    "Select 1 for all destinations, or a listed destination number or name."
+                )
         self._run(argv)
         return 0
 
@@ -1427,7 +1500,17 @@ class MenuApp:
             break
         manifest = ""
         if config is not None:
-            candidate = (
+            manifest_candidates: list[Path] = []
+            if destination_name is not None:
+                manifest_candidates.append(
+                    self.root
+                    / ".shopstack-state"
+                    / config.organisation_id
+                    / config.project_id
+                    / "backup"
+                    / f"backup-manifest-{destination_name}.json"
+                )
+            manifest_candidates.append(
                 self.root
                 / ".shopstack-state"
                 / config.organisation_id
@@ -1435,7 +1518,8 @@ class MenuApp:
                 / "backup"
                 / "backup-manifest.json"
             )
-            if candidate.is_file():
+            candidate = next((path for path in manifest_candidates if path.is_file()), None)
+            if candidate is not None:
                 manifest = str(candidate)
                 self._output("Using backup manifest: " + self._display_workspace_path(candidate))
             elif recover_live:
@@ -1489,6 +1573,20 @@ class MenuApp:
                 )
         return 0
 
+    def _configure_backup_menu(self) -> int:
+        config = self._select_project()
+        if config is None:
+            return 0
+        updated = self._guided_configure_backup(config)
+        if updated is None:
+            self._output("Backup configuration was not completed.")
+        else:
+            names = ", ".join(
+                destination.name for destination in updated.settings.backup.destinations
+            )
+            self._output(f"Backup storage configured: {names}")
+        return 0
+
     def _backup_menu(self) -> int:
         self._choose(
             "Backup and restore",
@@ -1513,6 +1611,11 @@ class MenuApp:
                     "Run due scheduled backups",
                     "check schedules and back up projects that are due now",
                     lambda: self._run(["backup", "run-scheduled", str(self.root)]) and 0,
+                ),
+                (
+                    "Configure backup storage",
+                    "choose sftp, google-drive or both and initialize repositories",
+                    self._configure_backup_menu,
                 ),
                 ("Back", "return to the main menu", lambda: None),
             ],

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from shopstack.config.errors import ConfigurationError, Diagnostic
@@ -126,6 +128,81 @@ def enable_tls(root: Path, project_id: str, *, email: str) -> Path:
     return path
 
 
+@dataclass(frozen=True)
+class BackupDestinationEdit:
+    """One backup destination to write into project configuration."""
+
+    name: str
+    destination_type: str
+    path: str
+    required_secrets: tuple[str, ...]
+    remote: str | None = None
+    user: str | None = None
+    host: str | None = None
+
+
+def configure_backup_destinations(
+    root: Path,
+    project_id: str,
+    *,
+    destinations: Sequence[BackupDestinationEdit],
+    schedule: str,
+    timezone: str,
+) -> Path:
+    """Write backup schedule and one or more destinations into project configuration."""
+    root = Path(root)
+    project_path = root / "projects" / project_id / "project.toml"
+    lines = project_path.read_text(encoding="utf-8").splitlines()
+    lines = _remove_sections(
+        lines,
+        {"[settings.backup]", "[[settings.backup.destinations]]"},
+    )
+    secret_blocks: list[tuple[str, str]] = []
+    seen_secret_names: set[str] = set()
+    for destination in destinations:
+        for name in destination.required_secrets:
+            if name in seen_secret_names:
+                continue
+            seen_secret_names.add(name)
+            secret_blocks.append((name, secret_purpose(name)))
+    lines = _ensure_secret_blocks(lines, secret_blocks)
+    lines = _replace_or_append_section(
+        lines,
+        "[settings.backup]",
+        [
+            "enabled = true",
+            f"schedule = {_toml_string(schedule)}",
+            f"timezone = {_toml_string(timezone)}",
+        ],
+    )
+    # Append destinations after the backup settings block. The section helper
+    # rewrites only the single settings section, so construct the array tables here.
+    for destination in destinations:
+        lines.extend(
+            [
+                "",
+                "[[settings.backup.destinations]]",
+                f"name = {_toml_string(destination.name)}",
+                f"type = {_toml_string(destination.destination_type)}",
+            ]
+        )
+        if destination.destination_type == "google-drive":
+            assert destination.remote is not None
+            lines.append(f"remote = {_toml_string(destination.remote)}")
+            lines.append(f"path = {_toml_string(destination.path)}")
+        else:
+            assert destination.user is not None and destination.host is not None
+            lines.append(f"user = {_toml_string(destination.user)}")
+            lines.append(f"host = {_toml_string(destination.host)}")
+            lines.append(f"path = {_toml_string(destination.path)}")
+        lines.append(
+            "required_secrets = ["
+            + ", ".join(_toml_string(name) for name in destination.required_secrets)
+            + "]"
+        )
+    return _write_project(project_path, lines)
+
+
 def configure_backup(
     root: Path,
     project_id: str,
@@ -141,47 +218,20 @@ def configure_backup(
     required_secrets: list[str],
 ) -> Path:
     """Write a single backup destination and required secrets into project configuration."""
-    root = Path(root)
-    project_path = root / "projects" / project_id / "project.toml"
-    lines = project_path.read_text(encoding="utf-8").splitlines()
-    lines = _remove_sections(
-        lines,
-        {"[settings.backup]", "[[settings.backup.destinations]]"},
-    )
-    _ = lines
-    lines = _ensure_secret_blocks(
-        lines,
-        [(name, secret_purpose(name)) for name in required_secrets],
-    )
-    lines = _replace_or_append_section(
-        lines,
-        "[settings.backup]",
-        [
-            "enabled = true",
-            f"schedule = {_toml_string(schedule)}",
-            f"timezone = {_toml_string(timezone)}",
+    return configure_backup_destinations(
+        root,
+        project_id,
+        destinations=[
+            BackupDestinationEdit(
+                name=destination_name,
+                destination_type=destination_type,
+                path=path,
+                required_secrets=tuple(required_secrets),
+                remote=remote,
+                user=user,
+                host=host,
+            )
         ],
+        schedule=schedule,
+        timezone=timezone,
     )
-    # Append destinations after the backup settings block. The section helper
-    # rewrites only the single settings section, so construct the array table here.
-    lines.extend(
-        [
-            "",
-            "[[settings.backup.destinations]]",
-            f"name = {_toml_string(destination_name)}",
-            f"type = {_toml_string(destination_type)}",
-        ]
-    )
-    if destination_type == "google-drive":
-        assert remote is not None
-        lines.append(f"remote = {_toml_string(remote)}")
-        lines.append(f"path = {_toml_string(path)}")
-    else:
-        assert user is not None and host is not None
-        lines.append(f"user = {_toml_string(user)}")
-        lines.append(f"host = {_toml_string(host)}")
-        lines.append(f"path = {_toml_string(path)}")
-    lines.append(
-        "required_secrets = [" + ", ".join(_toml_string(name) for name in required_secrets) + "]"
-    )
-    return _write_project(project_path, lines)

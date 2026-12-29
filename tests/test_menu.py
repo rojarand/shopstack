@@ -1043,3 +1043,168 @@ def test_menu_recover_live_shop_asks_confirmation_and_delegates(
     assert "Changes made after this backup was created will be lost." in rendered
     assert "WARNING: live shop recovery is destructive." in rendered
     assert "Recovery applied to the running shop." in rendered
+
+
+def test_guided_backup_configuration_supports_sftp_and_google_drive(tmp_path: Path) -> None:
+    from shopstack.config import init_project
+
+    init_project(
+        tmp_path,
+        organisation_id="org",
+        organisation_name="Example Organisation",
+        project_id="shop",
+        project_name="Example Shop",
+        domains=["shop.example.test"],
+    )
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text(
+        "DATABASE_PASSWORD=db-password\nADMIN_PASSWORD=admin-password\n",
+        encoding="utf-8",
+    )
+    secrets_path.chmod(0o600)
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    key = base64.b64encode(
+        b"-----BEGIN OPENSSH PRIVATE KEY-----\nGOOD\n-----END OPENSSH PRIVATE KEY-----\n"
+    ).decode("ascii")
+    calls: list[list[str]] = []
+    output: list[str] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    inputs = iter(
+        [
+            "3",  # both destinations
+            "",  # sftp destination name default
+            "",  # SFTP user default
+            "backup.example.test",  # SFTP host
+            "",  # SFTP path default
+            "",  # Google destination name default
+            "",  # rclone remote default
+            "",  # Google Drive path default
+            "",  # schedule default
+            "",  # timezone default
+            "",  # generate RESTIC_PASSWORD: yes
+        ]
+    )
+    secret_inputs = iter([key, "rclone-credentials"])
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: next(secret_inputs),
+    )
+
+    updated = app._guided_configure_backup(config)
+
+    assert updated is not None
+    assert [destination.name for destination in updated.settings.backup.destinations] == [
+        "remote-sftp",
+        "google-drive",
+    ]
+    assert [call[:2] for call in calls] == [
+        ["validate", str(tmp_path)],
+        ["backup", "init"],
+        ["backup", "init"],
+    ]
+    assert calls[1][-2:] == ["--destination", "remote-sftp"]
+    assert calls[2][-2:] == ["--destination", "google-drive"]
+    rendered = "\n".join(output)
+    assert "Backup repository initialized for destination 'remote-sftp'." in rendered
+    assert "Backup repository initialized for destination 'google-drive'." in rendered
+    secrets_text = secrets_path.read_text(encoding="utf-8")
+    assert f"BACKUP_SFTP_PRIVATE_KEY={key}" in secrets_text
+    assert "GOOGLE_DRIVE_CREDENTIALS=rclone-credentials" in secrets_text
+
+
+def test_menu_backup_create_offers_all_configured_destinations(tmp_path: Path) -> None:
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "GOOGLE_DRIVE_CREDENTIALS"
+purpose = "Google Drive rclone credentials"
+
+[[settings.backup.destinations]]
+name = "google-drive"
+type = "google-drive"
+remote = "gdrive"
+path = "shopstack/shop"
+required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
+""",
+        encoding="utf-8",
+    )
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text(
+        secrets_path.read_text(encoding="utf-8") + "GOOGLE_DRIVE_CREDENTIALS=gdrive-config\n",
+        encoding="utf-8",
+    )
+    secrets_path.chmod(0o600)
+    lock_path = tmp_path / "locks" / "shop.lock.json"
+    lock_path.parent.mkdir(parents=True)
+    lock_path.write_text("{}\n", encoding="utf-8")
+    calls: list[list[str]] = []
+    output: list[str] = []
+    input_values = iter(["5", "1", "", "10"])
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [
+        [
+            "backup",
+            "create",
+            str(tmp_path),
+            "--project",
+            "shop",
+            "--lock",
+            str(lock_path),
+        ]
+    ]
+    rendered = "\n".join(output)
+    assert "All configured destinations (remote, google-drive)" in rendered
+
+
+def test_menu_can_reconfigure_backup_storage_for_existing_project(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from shopstack.config import ResolvedConfiguration
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    output: list[str] = []
+    input_values = iter(["5", "6", "10"])
+
+    app = MenuApp(
+        lambda _argv: 0,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    def fake_configure(_config: object) -> ResolvedConfiguration | None:
+        return load_configuration(tmp_path, project_id="shop")[0].config
+
+    monkeypatch.setattr(app, "_guided_configure_backup", fake_configure)
+
+    assert app.run() == 0
+    rendered = "\n".join(output)
+    assert "Backup storage configured: remote" in rendered

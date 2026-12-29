@@ -680,3 +680,86 @@ purpose = "Backup encryption"
     assert "verified=True" in captured.out
     assert capture.read_text(encoding="utf-8") == "restore-secret"
     assert (target / "restored.txt").read_text(encoding="utf-8") == "ok"
+
+
+def test_cli_backup_create_stores_in_all_configured_destinations(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from shopstack.cli import main
+    from shopstack.config import load_configuration
+    from shopstack.versioning import resolve_lock, write_lock
+    from tests.support import TEST_NGINX_VERSION, fixture_catalog
+
+    _sftp_backup_config(tmp_path)
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "GOOGLE_DRIVE_CREDENTIALS"
+purpose = "Google Drive rclone credentials"
+
+[[settings.backup.destinations]]
+name = "google-drive"
+type = "google-drive"
+remote = "gdrive"
+path = "shopstack/shop"
+required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
+""",
+        encoding="utf-8",
+    )
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text(
+        secrets_path.read_text(encoding="utf-8") + "GOOGLE_DRIVE_CREDENTIALS=gdrive-config\n",
+        encoding="utf-8",
+    )
+    secrets_path.chmod(0o600)
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    lock = resolve_lock(
+        config,
+        fixture_catalog(),
+        platform="linux/amd64",
+        shopstack_version="0.1.0",
+        shopstack_revision="rev",
+        installed_web_server_version=TEST_NGINX_VERSION,
+    )
+    lock_path = tmp_path / "locks" / "shop.lock.json"
+    write_lock(lock, lock_path)
+    capture = tmp_path / "restic-args.txt"
+    restic = tmp_path / "fake-restic"
+    restic.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> {capture}\n'
+        'printf \'{"message_type":"summary","snapshot_id":"snap-1"}\\n\'\n',
+        encoding="utf-8",
+    )
+    restic.chmod(0o755)
+
+    assert (
+        main(
+            [
+                "backup",
+                "create",
+                str(tmp_path),
+                "--project",
+                "shop",
+                "--lock",
+                str(lock_path),
+                "--restic-bin",
+                str(restic),
+            ]
+        )
+        == 0
+    )
+
+    calls = capture.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 2
+    assert any("sftp:backup@backup.example.test:/srv/backups/shop" in call for call in calls)
+    assert any("rclone:gdrive:shopstack/shop" in call for call in calls)
+    backup_dir = tmp_path / ".shopstack-state" / "org" / "shop" / "backup"
+    assert (backup_dir / "backup-manifest-remote.json").is_file()
+    assert (backup_dir / "backup-manifest-google-drive.json").is_file()
+    captured = capsys.readouterr()
+    assert "destination: remote" in captured.out
+    assert "destination: google-drive" in captured.out

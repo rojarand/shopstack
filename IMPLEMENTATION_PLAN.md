@@ -380,3 +380,15 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Live recovery no longer requires the local manifest snapshot id to match the selected snapshot, since the working manifest is overwritten by newer backups. Compatibility is now verified using the deployment lock restored inside the selected snapshot, falling back to the manifest lock only when the snapshot has no lock file. This allows recovering an older snapshot from the same deployment version while still refusing cross-version recovery.
 - **Evidence:** Added CLI recovery test where the manifest belongs to a newer snapshot and recovery succeeds using the restored snapshot lock; existing recovery suite passes. `pytest` (272 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 115 files).
+
+## Recovery kit and restoration specification
+
+- **Status:** Implemented in documentation.
+- **Delivered:** Expanded `SPECIFICATION.md` with normative backup and restoration requirements covering snapshot contents, separate secret preservation, the recovery kit, non-destructive extraction versus destructive live recovery, required-artifact validation, restored-lock compatibility checks, stopping the application before live data replacement, preserving application identity such as the admin directory name, and reporting saved restore file locations. Added a `Recovery kit` procedure to `BACKUP.md` listing everything that must be preserved outside the production host and example commands for saving secrets, per-snapshot manifests and the immutable application image. Updated `OPERATIONS.md` to point to the recovery kit.
+- **Evidence:** Documentation-only change; reviewed against the implemented backup, restore and live recovery behaviour.
+
+## Backup destinations: SFTP, Google Drive or both
+
+- **Status:** Implemented.
+- **Delivered:** Added `configure_backup_destinations` and `BackupDestinationEdit` to write multiple backup destinations while preserving the single-destination helper. The guided backup setup now offers SFTP only, Google Drive only or both, prompts for both destinations, deduplicates required secrets, validates configuration and initializes every configured repository. Manual `shopstack backup create` now stores a backup in all configured destinations by default and writes per-destination manifests, while `--destination` still selects a single destination. The menu `Create backup now` flow offers `All configured destinations` as the default when multiple destinations exist, a new `Configure backup storage` menu option lets existing projects switch to SFTP, Google Drive or both, and restore manifest lookup supports per-destination manifests. Updated backup, configuration and operations documentation and added tests for dual-destination configuration, guided setup, manual all-destination backup and manifest handling.
+- **Evidence:** `pytest` (276 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 115 files).
