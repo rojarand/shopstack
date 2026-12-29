@@ -5,8 +5,10 @@ from shopstack.backup.engine import BackupEngine, ResticEngine
 from shopstack.backup.errors import BackupError, RestoreError, VerifyError
 from shopstack.backup.live import (
     LiveDataCollector,
+    archive_filename,
     compose_exec_argv,
     database_dump_command,
+    database_restore_command,
 )
 from shopstack.backup.manifest import (
     build_manifest,
@@ -17,11 +19,22 @@ from shopstack.backup.manifest import (
 from shopstack.backup.models import (
     BackupManifest,
     DestinationType,
+    RecoveryPlan,
     RestorePlan,
     RestoreProvenance,
     SnapshotInfo,
+    VolumeRestoreItem,
+)
+from shopstack.backup.recovery import (
+    LiveRecoveryService,
+    build_recovery_plan,
 )
 from shopstack.backup.service import BackupService, RestoreService
+from shopstack.backup.session import (
+    project_backup_engine,
+    restic_password,
+    secret_value,
+)
 from shopstack.backup.sftp import (
     SftpKeyMaterial,
     decode_sftp_private_key,
@@ -36,6 +49,8 @@ __all__ = [
     "BackupService",
     "DestinationType",
     "LiveDataCollector",
+    "LiveRecoveryService",
+    "RecoveryPlan",
     "ResticEngine",
     "RestoreError",
     "RestorePlan",
@@ -44,14 +59,21 @@ __all__ = [
     "SftpKeyMaterial",
     "SnapshotInfo",
     "VerifyError",
+    "VolumeRestoreItem",
+    "archive_filename",
     "build_manifest",
+    "build_recovery_plan",
     "compose_exec_argv",
     "database_dump_command",
+    "database_restore_command",
     "decode_sftp_private_key",
     "destination_repository_url",
     "load_manifest",
     "materialize_sftp_private_key",
+    "project_backup_engine",
     "repository_url",
+    "restic_password",
+    "secret_value",
     "serialize_manifest",
     "sftp_key_material",
     "write_manifest",

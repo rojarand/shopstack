@@ -29,13 +29,17 @@ from shopstack.backup import (
     BackupManifest,
     BackupService,
     LiveDataCollector,
+    LiveRecoveryService,
+    RecoveryPlan,
     ResticEngine,
+    RestoreError,
     RestorePlan,
     RestoreService,
+    build_recovery_plan,
     destination_repository_url,
     load_manifest,
+    project_backup_engine,
     serialize_manifest,
-    sftp_key_material,
 )
 from shopstack.cleanup import (
     CleanupPlan,
@@ -719,6 +723,14 @@ def build_parser() -> argparse.ArgumentParser:
     restore_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
     restore_parser.add_argument(
         "--approve", action="store_true", help="Confirm the destructive restore."
+    )
+    restore_parser.add_argument(
+        "--apply",
+        action="store_true",
+        help=(
+            "After restoring files, replace the running project's database and "
+            "application volume data from the backup."
+        ),
     )
 
     return parser
@@ -1684,21 +1696,6 @@ def _backup_engine(args: argparse.Namespace) -> ResticEngine:
     return ResticEngine(args.repository, restic_bin=args.restic_bin)
 
 
-def _backup_engine_for(
-    args: argparse.Namespace,
-    repository: str,
-    *,
-    password: str | None = None,
-    options: Sequence[str] = (),
-) -> ResticEngine:
-    return ResticEngine(
-        repository,
-        restic_bin=args.restic_bin,
-        password=password,
-        options=options,
-    )
-
-
 def _resolve_backup_repository(
     configuration: ResolvedConfiguration,
     args: argparse.Namespace,
@@ -1732,41 +1729,18 @@ def _resolve_backup_repository(
     )
 
 
-def _restic_password(loaded: LoadedConfiguration) -> str | None:
-    secret_file = loaded.secret_file
-    if secret_file is None:
-        return None
-    for name in ("RESTIC_PASSWORD", "BACKUP_ENCRYPTION_KEY"):
-        if name in secret_file.names:
-            return secret_file.get(name)
-    return None
-
-
-def _secret_value(loaded: LoadedConfiguration, name: str) -> str | None:
-    secret_file = loaded.secret_file
-    if secret_file is None or name not in secret_file.names:
-        return None
-    return secret_file.get(name)
-
-
 @contextmanager
 def _project_backup_engine(
     args: argparse.Namespace,
     repository: str,
     loaded: LoadedConfiguration,
 ) -> Iterator[ResticEngine]:
-    password = _restic_password(loaded)
-    encoded_key = (
-        _secret_value(loaded, "BACKUP_SFTP_PRIVATE_KEY") if repository.startswith("sftp:") else None
-    )
-    with sftp_key_material(encoded_key) as material:
-        options = material.restic_options() if material is not None else []
-        yield _backup_engine_for(
-            args,
-            repository,
-            password=password,
-            options=options,
-        )
+    with project_backup_engine(
+        repository,
+        loaded,
+        restic_bin=args.restic_bin,
+    ) as engine:
+        yield engine
 
 
 @contextmanager
@@ -2105,13 +2079,124 @@ def _interactive_restore_confirm() -> Callable[[RestorePlan], bool] | None:
     return confirm
 
 
+def _print_recovery_plan(plan: RecoveryPlan) -> None:
+    print("live recovery plan:")
+    print(f"  project: {plan.project}")
+    print(f"  snapshot: {plan.snapshot_id}")
+    print(f"  database: replace {plan.database_engine} data from {plan.database_dump}")
+    print(f"  application volumes ({len(plan.volumes)}):")
+    for item in plan.volumes:
+        print(f"    {item.target} <- {item.archive} (volume {item.volume})")
+    print("  application service: stopped during restore and started again")
+    print(f"  destructive: {'yes' if plan.destructive else 'no'}")
+
+
+def _interactive_recovery_confirm() -> Callable[[RecoveryPlan], bool] | None:
+    if not sys.stdin.isatty():
+        return None
+
+    def confirm(plan: RecoveryPlan) -> bool:
+        sys.stderr.write(
+            "Replace the running shop database and application files with this backup? [y/N] "
+        )
+        sys.stderr.flush()
+        answer = sys.stdin.readline().strip().lower()
+        return answer in ("y", "yes")
+
+    return confirm
+
+
+def _apply_live_recovery(
+    args: argparse.Namespace,
+    manifest: BackupManifest | None,
+    restored_target: Path,
+) -> RecoveryPlan:
+    if manifest is None:
+        raise RestoreError(
+            "--apply requires --manifest to verify the backup matches the running deployment"
+        )
+    loaded = _load_single(args.root, args.project_id)
+    configuration = loaded.config
+    project = f"{configuration.organisation_id}/{configuration.project_id}"
+    if manifest.project != project:
+        raise RestoreError(f"backup manifest belongs to '{manifest.project}', not '{project}'")
+    lock_path = Path(args.root) / "locks" / f"{configuration.project_id}.lock.json"
+    if not lock_path.is_file():
+        raise RestoreError(f"deployment lock is missing: {lock_path}")
+    lock = load_lock(lock_path)
+    current_lock_sha = lock_sha256(lock)
+    restored_locks = sorted(restored_target.rglob(f"{configuration.project_id}.lock.json"))
+    restored_lock_sha: str | None = None
+    if restored_locks:
+        try:
+            restored_lock = load_lock(restored_locks[0])
+        except VersioningError as exc:
+            raise RestoreError(f"restored snapshot lock is invalid: {exc}") from exc
+        restored_lock_sha = lock_sha256(restored_lock)
+    if restored_lock_sha is not None:
+        if restored_lock_sha != current_lock_sha:
+            raise RestoreError(
+                "snapshot lock does not match the running deployment lock; "
+                "refusing to restore data across versions"
+            )
+    elif manifest.lock_sha256 != current_lock_sha:
+        raise RestoreError(
+            "backup lock does not match the running deployment lock; "
+            "refusing to restore data across versions"
+        )
+    store = StateStore(_state_dir(args))
+    state = store.load(configuration.organisation_id, configuration.project_id)
+    if state is None:
+        raise RestoreError(
+            f"no recorded deployment for {project}; deploy the preserved configuration first"
+        )
+    compose_text = store.load_compose(configuration.organisation_id, configuration.project_id)
+    if compose_text is None:
+        raise RestoreError("recorded compose file is missing; cannot recover the running shop")
+    app_service = state.services.get("app")
+    if app_service is None:
+        raise RestoreError("recorded deployment has no application service")
+    recovery_plan = build_recovery_plan(
+        snapshot_id=args.snapshot,
+        project=project,
+        restored_target=restored_target,
+        state=state,
+        database_engine=lock.components.database.engine,
+    )
+    _print_recovery_plan(recovery_plan)
+    compose_file = _write_temp_compose(compose_text)
+    try:
+        service = LiveRecoveryService(
+            compose_file,
+            state.compose_project_name,
+            app_service.image,
+            env_file=loaded.secret_file.path if loaded.secret_file is not None else None,
+        )
+        service.apply(
+            recovery_plan,
+            approve=args.approve,
+            confirm=_interactive_recovery_confirm(),
+        )
+    finally:
+        compose_file.unlink(missing_ok=True)
+    return recovery_plan
+
+
 def _run_restore(args: argparse.Namespace) -> int:
+    recovery_plan: RecoveryPlan | None = None
     try:
         with _resolved_backup_engine(args) as (engine, _destination_name):
             service = RestoreService(engine)
             manifest = load_manifest(Path(args.manifest)) if args.manifest else None
+            if args.apply and manifest is None:
+                raise RestoreError(
+                    "--apply requires --manifest to verify the backup matches the "
+                    "running deployment"
+                )
             plan = service.plan(args.snapshot, str(args.target), manifest=manifest)
             _print_restore_plan(plan)
+            if args.apply:
+                print("  apply to running shop: yes (database and application volumes)")
             provenance = service.restore(
                 args.snapshot,
                 str(args.target),
@@ -2119,6 +2204,12 @@ def _run_restore(args: argparse.Namespace) -> int:
                 approve=args.approve,
                 confirm=_interactive_restore_confirm(),
             )
+            if args.apply:
+                recovery_plan = _apply_live_recovery(
+                    args,
+                    manifest,
+                    Path(provenance.target),
+                )
     except _CLI_ERRORS as exc:
         _print_error(exc)
         return 1
@@ -2127,6 +2218,11 @@ def _run_restore(args: argparse.Namespace) -> int:
         f"restored: snapshot {provenance.snapshot_id} -> {provenance.target} "
         f"(verified={provenance.verified})"
     )
+    if recovery_plan is not None:
+        print(
+            f"recovered: database and {len(recovery_plan.volumes)} application "
+            f"volumes replaced from snapshot {recovery_plan.snapshot_id}"
+        )
     return 0
 
 

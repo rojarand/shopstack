@@ -89,6 +89,50 @@ def database_dump_command(engine: str) -> list[str]:
     raise BackupError(f"unsupported database engine for backup dump: '{engine}'")
 
 
+def database_restore_command(engine: str) -> list[str]:
+    """Return the in-container command consuming a SQL dump on stdin."""
+    if engine == "mariadb":
+        return [
+            "sh",
+            "-c",
+            (
+                "set -eu; "
+                'export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; '
+                'mariadb -uroot -e "DROP DATABASE IF EXISTS \\`$MARIADB_DATABASE\\`; '
+                "CREATE DATABASE \\`$MARIADB_DATABASE\\` CHARACTER SET utf8mb4 "
+                'COLLATE utf8mb4_unicode_ci;"; '
+                'exec mariadb -uroot "$MARIADB_DATABASE"'
+            ),
+        ]
+    if engine == "mysql":
+        return [
+            "sh",
+            "-c",
+            (
+                "set -eu; "
+                'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; '
+                'mysql -uroot -e "DROP DATABASE IF EXISTS \\`$MYSQL_DATABASE\\`; '
+                "CREATE DATABASE \\`$MYSQL_DATABASE\\` CHARACTER SET utf8mb4 "
+                'COLLATE utf8mb4_unicode_ci;"; '
+                'exec mysql -uroot "$MYSQL_DATABASE"'
+            ),
+        ]
+    if engine == "postgresql":
+        return [
+            "sh",
+            "-c",
+            (
+                "set -eu; "
+                'export PGPASSWORD="$POSTGRES_PASSWORD"; '
+                'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres '
+                '-c "DROP DATABASE IF EXISTS \\"$POSTGRES_DB\\" WITH (FORCE);" '
+                '-c "CREATE DATABASE \\"$POSTGRES_DB\\";"; '
+                'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+            ),
+        ]
+    raise BackupError(f"unsupported database engine for backup restore: '{engine}'")
+
+
 def _dump_filename(engine: str) -> str:
     return "database.sql" if engine in {"mariadb", "mysql"} else "database.dump"
 
@@ -100,7 +144,7 @@ def _volume_target(volume_mapping: str) -> str:
     return parts[1]
 
 
-def _archive_filename(target: str) -> str:
+def archive_filename(target: str) -> str:
     safe = target.strip("/").replace("/", "_") or "root"
     return f"app-{safe}.tar.gz"
 
@@ -149,7 +193,7 @@ class LiveDataCollector:
         archives: list[Path] = []
         for volume in volumes:
             target = _volume_target(volume)
-            archive = destination_dir / _archive_filename(target)
+            archive = destination_dir / archive_filename(target)
             content = self._exec("app", ["tar", "-czf", "-", "-C", target, "."])
             archive.write_bytes(content)
             os.chmod(archive, 0o600)

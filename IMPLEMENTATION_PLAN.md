@@ -356,3 +356,27 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented; shell syntax checked.
 - **Delivered:** Extended `scripts/e2e-acceptance.sh` to validate the operational workflows that previously lacked end-to-end coverage: live `inspect` access output, absence of the default `admin` directory and PrestaShop login guard, persisted admin directory consistency, admin directory preservation after forced application container recreation, and local Restic backup creation, snapshot listing, repository verification and restore with project secrets. Updated `OPERATIONS.md`.
 - **Evidence:** `sh -n scripts/e2e-acceptance.sh` passed; added CLI restore project-context test covering password resolution and restore execution. `pytest` (264 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 112 files).
+
+## Interactive restore snapshot selection
+
+- **Status:** Implemented.
+- **Delivered:** Shared project backup engine construction in `shopstack.backup.session` so the CLI and menu use identical Restic password and SFTP key resolution. The interactive restore flow now lists available snapshots with ids, timestamps, hostnames and tags, accepts selection by number, full id or unique id prefix, offers the local backup manifest path as a default, and explains how to obtain snapshot ids manually when listing is unavailable or no project context exists. Updated `BACKUP.md`.
+- **Evidence:** `pytest` (264 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 112 files).
+
+## Idiot-proof restore prompts
+
+- **Status:** Implemented.
+- **Delivered:** The interactive restore flow now explains that snapshot means a saved backup point, explains that a restore copies backup contents into a folder without changing the running shop, suggests a default `restore-<project>-<snapshot-prefix>` folder inside the deployment directory, rejects non-empty or out-of-workspace target folders with clear guidance, reports the host path of the restored files, automatically uses the local backup manifest when present, and explains when version metadata is unavailable instead of asking for an unexplained manifest path. Updated backup documentation.
+- **Evidence:** `pytest` (265 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 113 files).
+
+## Automated live shop recovery from backups
+
+- **Status:** Implemented.
+- **Delivered:** Added `restore --apply` and a live recovery service. Live recovery verifies the manifest project, snapshot id and deployment lock digest, builds and prints a recovery plan, stops the application service, restores the database by importing the dump (dropping and recreating the database first for MariaDB/MySQL/PostgreSQL), replaces each recorded PrestaShop application volume from its archived backup, and restarts the application service. The interactive menu now asks whether to save backup files to a folder or recover the running shop, explains the destructive impact, requires explicit confirmation, and no longer leaves the user with only extracted files. Updated backup documentation and added recovery unit and CLI wiring tests.
+- **Evidence:** `pytest` (tests added for recovery planning, engine command construction, confirmation guard, live restore command sequence and CLI `--apply` wiring); `ruff check .`; `ruff format --check .`; `mypy`.
+
+## Recover older backup snapshots
+
+- **Status:** Implemented.
+- **Delivered:** Live recovery no longer requires the local manifest snapshot id to match the selected snapshot, since the working manifest is overwritten by newer backups. Compatibility is now verified using the deployment lock restored inside the selected snapshot, falling back to the manifest lock only when the snapshot has no lock file. This allows recovering an older snapshot from the same deployment version while still refusing cross-version recovery.
+- **Evidence:** Added CLI recovery test where the manifest belongs to a newer snapshot and recovery succeeds using the restored snapshot lock; existing recovery suite passes. `pytest` (272 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 115 files).

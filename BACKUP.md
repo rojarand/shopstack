@@ -155,16 +155,20 @@ Each backup records a manifest (`backup-manifest.json`) with the project identit
 
 ## Restore
 
+When restoring from the interactive menu, Shopstack first asks whether to save the backup files to a folder or recover the running shop. It lists the snapshots available in the selected repository with their ids, timestamps and hostnames, and lets you select one by number or id. If snapshots cannot be listed automatically, run `shopstack backup snapshots` to obtain the snapshot id. The restore target prompt explains that the backup contents are written to a new folder; for a file-only restore that folder is the final output and the running shop is not changed; for live recovery it is a safety copy made before replacing live data. The menu suggests a `restore-<project>-<snapshot-prefix>` folder inside the deployment directory, rejects non-empty or out-of-workspace folders, uses the local backup manifest automatically when present, and reports where restored files were written.
+
 Restore is guarded:
 
 1. the repository is verified before anything is changed;
 2. a plan is displayed with the snapshot, target and exact recorded component versions;
 3. destructive restore requires explicit confirmation (`--approve` or an interactive prompt);
-4. the exact snapshot is restored without re-resolving versions.
+4. the exact snapshot is restored without re-resolving versions;
+5. live recovery additionally requires the backup manifest to verify the snapshot belongs to the project and matches the deployment lock, displays a live recovery plan and requires explicit destructive confirmation.
 
-The restored tree contains configuration, lock, state and (when captured from a live deployment) the staged database dump and application volume archives under the state directory's `backup/staging` path. Database and volume data are restored by an operator from those artifacts using the exact recorded component versions.
+The restored tree contains configuration, lock, state and (when captured from a live deployment) the staged database dump and application volume archives under the state directory's `backup/staging` path.
 
 ```sh
+# Restore backup files to a folder only.
 ./bin/shopstack restore examples/config --project example-shop \
   --destination remote-sftp \
   --snapshot <snapshot-id> \
@@ -172,10 +176,20 @@ The restored tree contains configuration, lock, state and (when captured from a 
   --manifest .shopstack-state/example-org/example-shop/backup/backup-manifest.json \
   --approve
 
+# Also replace the running deployment's database and application volume data.
+./bin/shopstack restore examples/config --project example-shop \
+  --destination remote-sftp \
+  --snapshot <snapshot-id> \
+  --target /tmp/restored \
+  --manifest .shopstack-state/example-org/example-shop/backup/backup-manifest.json \
+  --approve --apply
+
 # Explicit repository override works the same way as backup snapshots and verify.
 ./bin/shopstack restore --repository sftp:user@host:/backup \
   --snapshot <snapshot-id> --target /tmp/restored --approve
 ```
+
+Live recovery (`--apply`) uses the recorded deployment state and Compose file. It stops the application service, starts the database service if needed, replaces the database contents from `database.sql`/`database.dump`, replaces each recorded PrestaShop application volume from its archive, and restarts the application service. Compatibility is checked against the lock file restored inside the selected snapshot, falling back to the manifest lock when the snapshot has no lock file, so older snapshots can be recovered when their deployment lock still matches the running deployment. Missing manifest, project mismatch, restored-lock mismatch, missing capture files or missing deployment state all fail safely before live data is changed.
 
 ## Restic and rclone
 

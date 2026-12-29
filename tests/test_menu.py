@@ -847,12 +847,41 @@ def test_menu_backup_snapshots_uses_project_destination(tmp_path: Path) -> None:
     ]
 
 
-def test_menu_restore_uses_project_destination(tmp_path: Path) -> None:
+def test_menu_restore_uses_project_destination_and_lists_snapshots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from shopstack.backup import SnapshotInfo
     from tests.test_backup import _sftp_backup_config
 
     _sftp_backup_config(tmp_path)
     calls: list[list[str]] = []
-    input_values = iter(["5", "4", "", "snap-1", "/tmp/restore-target", "", "10"])
+    output: list[str] = []
+    input_values = iter(["5", "4", "1", "", "1", "restored-shop", "10"])
+
+    class _FakeEngine:
+        def snapshots(self) -> list[SnapshotInfo]:
+            return [
+                SnapshotInfo(
+                    id="snap-1",
+                    time="2026-01-01T00:00:00Z",
+                    hostname="backup-host",
+                )
+            ]
+
+    @contextmanager
+    def fake_engine(
+        _repository: str,
+        _loaded: object,
+        *,
+        restic_bin: str = "restic",
+    ) -> Iterator[_FakeEngine]:
+        yield _FakeEngine()
+
+    monkeypatch.setattr("shopstack.menu.project_backup_engine", fake_engine)
 
     def runner(argv: Sequence[str]) -> int:
         calls.append(list(argv))
@@ -862,7 +891,7 @@ def test_menu_restore_uses_project_destination(tmp_path: Path) -> None:
         runner,
         root=tmp_path,
         input_func=lambda _prompt: next(input_values),
-        output=lambda _line: None,
+        output=output.append,
         secret_input=lambda _prompt: "",
     )
 
@@ -878,6 +907,139 @@ def test_menu_restore_uses_project_destination(tmp_path: Path) -> None:
             "--snapshot",
             "snap-1",
             "--target",
-            "/tmp/restore-target",
+            str(tmp_path / "restored-shop"),
         ]
     ]
+    rendered = "\n".join(output)
+    assert "Available snapshots (saved backup points):" in rendered
+    assert "1. snap-1  2026-01-01T00:00:00Z  backup-host" in rendered
+    assert "It does NOT overwrite or change the running shop." in rendered
+    assert "Restored files are in:" in rendered
+    assert "The running shop was not changed." in rendered
+
+
+def test_menu_restore_defaults_target_and_rejects_nonempty_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from shopstack.backup import SnapshotInfo
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    nonempty = tmp_path / "restore-shop-snap-1"
+    nonempty.mkdir()
+    (nonempty / "existing.txt").write_text("keep", encoding="utf-8")
+    calls: list[list[str]] = []
+    output: list[str] = []
+    input_values = iter(["5", "4", "1", "", "1", "", "restore-ok", "10"])
+
+    class _FakeEngine:
+        def snapshots(self) -> list[SnapshotInfo]:
+            return [SnapshotInfo(id="snap-1", time="2026-01-01T00:00:00Z")]
+
+    @contextmanager
+    def fake_engine(
+        _repository: str,
+        _loaded: object,
+        *,
+        restic_bin: str = "restic",
+    ) -> Iterator[_FakeEngine]:
+        yield _FakeEngine()
+
+    monkeypatch.setattr("shopstack.menu.project_backup_engine", fake_engine)
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert str(tmp_path / "restore-ok") in calls[0]
+    rendered = "\n".join(output)
+    assert "That folder already exists and is not empty." in rendered
+
+
+def test_menu_recover_live_shop_asks_confirmation_and_delegates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from shopstack.backup import SnapshotInfo
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    manifest = tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "backup-manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("{}\n", encoding="utf-8")
+    calls: list[list[str]] = []
+    output: list[str] = []
+    input_values = iter(["5", "4", "2", "", "1", "", "y", "10"])
+
+    class _FakeEngine:
+        def snapshots(self) -> list[SnapshotInfo]:
+            return [
+                SnapshotInfo(
+                    id="snap-1",
+                    time="2026-01-01T00:00:00Z",
+                    hostname="backup-host",
+                )
+            ]
+
+    @contextmanager
+    def fake_engine(
+        _repository: str,
+        _loaded: object,
+        *,
+        restic_bin: str = "restic",
+    ) -> Iterator[_FakeEngine]:
+        yield _FakeEngine()
+
+    monkeypatch.setattr("shopstack.menu.project_backup_engine", fake_engine)
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [
+        [
+            "restore",
+            str(tmp_path),
+            "--project",
+            "shop",
+            "--destination",
+            "remote",
+            "--snapshot",
+            "snap-1",
+            "--target",
+            str(tmp_path / "restore-shop-snap-1"),
+            "--manifest",
+            str(manifest),
+            "--apply",
+            "--approve",
+        ]
+    ]
+    rendered = "\n".join(output)
+    assert "Changes made after this backup was created will be lost." in rendered
+    assert "WARNING: live shop recovery is destructive." in rendered
+    assert "Recovery applied to the running shop." in rendered

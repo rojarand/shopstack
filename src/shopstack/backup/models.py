@@ -53,6 +53,29 @@ class RestorePlan(BaseModel):
     destructive: bool = True
 
 
+class VolumeRestoreItem(BaseModel):
+    """One application persistent volume archive to restore."""
+
+    model_config = ConfigDict(frozen=True)
+
+    target: str
+    volume: str
+    archive: str
+
+
+class RecoveryPlan(BaseModel):
+    """A destructive plan to replace live database and application volume data."""
+
+    model_config = ConfigDict(frozen=True)
+
+    snapshot_id: str
+    project: str
+    database_engine: str
+    database_dump: str
+    volumes: list[VolumeRestoreItem] = Field(default_factory=list)
+    destructive: bool = True
+
+
 class RestoreProvenance(BaseModel):
     """Recorded result of a restore."""
 

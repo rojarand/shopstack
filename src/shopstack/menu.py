@@ -13,6 +13,7 @@ from shopstack.backup import (
     BackupError,
     decode_sftp_private_key,
     destination_repository_url,
+    project_backup_engine,
 )
 from shopstack.cleanup import CleanupIdentity, known_cleanup_identities
 from shopstack.config import (
@@ -969,6 +970,13 @@ class MenuApp:
             return str(Path(self._host_workspace_root) / relative)
         return str(self.root / relative)
 
+    def _display_workspace_path(self, path: Path) -> str:
+        try:
+            relative = path.resolve().relative_to(self._workspace_root)
+        except ValueError:
+            return str(path)
+        return self._host_path(relative)
+
     def _print_guided_summary(self, config: ResolvedConfiguration) -> None:
         inspection = inspect_deployment(
             config,
@@ -1310,14 +1318,150 @@ class MenuApp:
         self._run(argv)
         return 0
 
+    def _select_snapshot(
+        self,
+        repository: str,
+        config: ResolvedConfiguration | None,
+    ) -> str | None:
+        if config is None:
+            self._output(
+                "List snapshot ids with: shopstack backup snapshots --repository <repository>"
+            )
+            return self._ask("Snapshot id")
+        try:
+            loaded = load_configuration(self.root, project_id=config.project_id)[0]
+            with project_backup_engine(repository, loaded) as engine:
+                snapshots = engine.snapshots()
+        except (ConfigurationError, BackupError) as exc:
+            self._output(f"error: {exc}")
+            self._output(
+                "Could not list snapshots automatically. Run "
+                "`shopstack backup snapshots` from the deployment repository to see snapshot ids."
+            )
+            return None
+        if not snapshots:
+            self._output("No snapshots found in this backup repository.")
+            return None
+        self._output("Available snapshots (saved backup points):")
+        for index, snapshot in enumerate(snapshots, start=1):
+            details = [snapshot.time]
+            if snapshot.hostname:
+                details.append(snapshot.hostname)
+            if snapshot.tags:
+                details.append(f"tags={','.join(snapshot.tags)}")
+            self._output(f"  {index}. {snapshot.id}  {'  '.join(details)}")
+        self._output("Enter a snapshot number or snapshot id from the list above.")
+        while True:
+            raw = self._ask("Snapshot number or id")
+            if raw.isdigit():
+                index = int(raw)
+                if 1 <= index <= len(snapshots):
+                    return snapshots[index - 1].id
+            matches = [snapshot.id for snapshot in snapshots if snapshot.id == raw]
+            if not matches and len(raw) >= 8:
+                matches = [snapshot.id for snapshot in snapshots if snapshot.id.startswith(raw)]
+            if len(matches) == 1:
+                return matches[0]
+            if len(matches) > 1:
+                self._output("That snapshot prefix matches more than one snapshot.")
+            else:
+                self._output("Select a listed snapshot number or id.")
+
     def _backup_restore(self) -> int:
+        self._output("")
+        self._output("What do you want to do?")
+        self._output("  1. Save backup files to a folder (safe; does not change the running shop)")
+        self._output(
+            "  2. Recover the running shop now (replaces the live database and application files)"
+        )
+        while True:
+            mode = self._ask("Choose 1 or 2", default="1")
+            if mode in {"1", "files"}:
+                recover_live = False
+                break
+            if mode in {"2", "recover"}:
+                recover_live = True
+                break
+            self._output("Enter 1 or 2.")
+
         selected = self._select_repository()
         if selected is None:
             return 0
         repository, destination_name, config = selected
-        snapshot = self._ask("Snapshot id")
-        target = self._ask("Restore target directory")
-        manifest = self._ask("Backup manifest path (optional)", required=False)
+        snapshot = self._select_snapshot(repository, config)
+        if snapshot is None:
+            return 0
+        self._output("")
+        self._output(f"Selected snapshot: {snapshot}")
+        if recover_live:
+            self._output("Shopstack will first save the backup files to a folder for safety.")
+            self._output("It will then replace the running shop with this backup:")
+            self._output("  - the live database")
+            self._output(
+                "  - the live PrestaShop application files (configuration, images, "
+                "uploads and runtime data)"
+            )
+            self._output("Changes made after this backup was created will be lost.")
+        else:
+            self._output("Where should Shopstack write the restored files?")
+            self._output("  A restore copies the backup contents into a folder on the host.")
+            self._output("  It does NOT overwrite or change the running shop.")
+        safe_snapshot = re.sub(r"[^A-Za-z0-9_-]", "", snapshot)[:8] or "snapshot"
+        project_part = config.project_id if config is not None else "shop"
+        default_relative = Path(f"restore-{project_part}-{safe_snapshot}")
+        default_display = self._host_path(default_relative)
+        while True:
+            raw_target = self._ask(
+                "Restore folder (press Enter for the suggested folder)",
+                default=default_display,
+            )
+            target_path = self._resolve_workspace_path(raw_target)
+            if target_path is None:
+                continue
+            if target_path.exists() and any(target_path.iterdir()):
+                self._output(
+                    "That folder already exists and is not empty. Choose a new or empty folder "
+                    "so restored files are not mixed with existing files."
+                )
+                continue
+            break
+        manifest = ""
+        if config is not None:
+            candidate = (
+                self.root
+                / ".shopstack-state"
+                / config.organisation_id
+                / config.project_id
+                / "backup"
+                / "backup-manifest.json"
+            )
+            if candidate.is_file():
+                manifest = str(candidate)
+                self._output("Using backup manifest: " + self._display_workspace_path(candidate))
+            elif recover_live:
+                self._output(
+                    "Cannot recover the running shop without the backup manifest needed to "
+                    "verify version compatibility."
+                )
+                return 0
+            else:
+                self._output(
+                    "No local backup manifest found; restore will continue without "
+                    "version metadata."
+                )
+        if recover_live:
+            self._output("")
+            self._output("WARNING: live shop recovery is destructive.")
+            self._output(
+                "This will replace the running shop's database and application files with "
+                f"snapshot {snapshot}."
+            )
+            if not self._confirm(
+                "Proceed with live recovery from this backup?",
+                default=False,
+            ):
+                self._output("Recovery cancelled; the running shop was not changed.")
+                return 0
         argv = ["restore"]
         if config is not None:
             argv.extend([str(self.root), "--project", config.project_id])
@@ -1327,10 +1471,22 @@ class MenuApp:
                 argv.extend(["--repository", repository])
         else:
             argv.extend(["--repository", repository])
-        argv.extend(["--snapshot", snapshot, "--target", target])
+        argv.extend(["--snapshot", snapshot, "--target", str(target_path)])
         if manifest:
             argv.extend(["--manifest", manifest])
-        self._run(argv)
+        if recover_live:
+            argv.extend(["--apply", "--approve"])
+        if self._run(argv):
+            self._output(f"Restored files are in: {self._display_workspace_path(target_path)}")
+            if recover_live:
+                self._output("Recovery applied to the running shop.")
+                self._output("Use 'Inspect or check a shop' to verify the shop and admin login.")
+            else:
+                self._output("The running shop was not changed.")
+                self._output(
+                    "The restored folder contains the database dump and application volume "
+                    "archives needed to repair or rebuild the shop."
+                )
         return 0
 
     def _backup_menu(self) -> int:
@@ -1349,8 +1505,8 @@ class MenuApp:
                     lambda: self._backup_snapshots(verify=True),
                 ),
                 (
-                    "Restore a backup",
-                    "show a restore plan and restore with confirmation",
+                    "Restore or recover from a backup",
+                    "save backup files to a folder, or replace the running shop with a backup",
                     self._backup_restore,
                 ),
                 (
