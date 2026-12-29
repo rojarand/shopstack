@@ -1088,7 +1088,8 @@ def test_guided_backup_configuration_supports_sftp_and_google_drive(tmp_path: Pa
             "",  # generate RESTIC_PASSWORD: yes
         ]
     )
-    secret_inputs = iter([key, "rclone-credentials"])
+    rclone_config = base64.b64encode(b"[gdrive]\ntype = drive\n").decode("ascii")
+    secret_inputs = iter([key, rclone_config])
     app = MenuApp(
         runner,
         root=tmp_path,
@@ -1116,7 +1117,7 @@ def test_guided_backup_configuration_supports_sftp_and_google_drive(tmp_path: Pa
     assert "Backup repository initialized for destination 'google-drive'." in rendered
     secrets_text = secrets_path.read_text(encoding="utf-8")
     assert f"BACKUP_SFTP_PRIVATE_KEY={key}" in secrets_text
-    assert "GOOGLE_DRIVE_CREDENTIALS=rclone-credentials" in secrets_text
+    assert f"GOOGLE_DRIVE_CREDENTIALS={rclone_config}" in secrets_text
 
 
 def test_menu_backup_create_offers_all_configured_destinations(tmp_path: Path) -> None:
@@ -1208,3 +1209,134 @@ def test_menu_can_reconfigure_backup_storage_for_existing_project(
     assert app.run() == 0
     rendered = "\n".join(output)
     assert "Backup storage configured: remote" in rendered
+
+
+def test_configure_backup_can_add_google_without_reconfiguring_sftp(tmp_path: Path) -> None:
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    rclone_config = base64.b64encode(b"[gdrive]\ntype = drive\n").decode("ascii")
+    calls: list[list[str]] = []
+    output: list[str] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    inputs = iter(["2", "", "", "", "4"])
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: rclone_config,
+    )
+
+    updated = app._guided_configure_backup(config)
+
+    assert updated is not None
+    destinations = updated.settings.backup.destinations
+    assert [destination.name for destination in destinations] == ["remote", "google-drive"]
+    sftp = destinations[0]
+    assert sftp.user == "backup"
+    assert sftp.host == "backup.example.test"
+    assert sftp.path == "/srv/backups/shop"
+    assert [call[:2] for call in calls] == [
+        ["validate", str(tmp_path)],
+        ["backup", "init"],
+    ]
+    assert calls[1][-2:] == ["--destination", "google-drive"]
+    rendered = "\n".join(output)
+    assert "Current backup storage:" in rendered
+    assert "Backup repository initialized for destination 'google-drive'." in rendered
+
+
+def test_configure_backup_can_remove_one_of_two_destinations(tmp_path: Path) -> None:
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    rclone_config = base64.b64encode(b"[gdrive]\ntype = drive\n").decode("ascii")
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "GOOGLE_DRIVE_CREDENTIALS"
+purpose = "Google Drive rclone credentials"
+
+[[settings.backup.destinations]]
+name = "google-drive"
+type = "google-drive"
+remote = "gdrive"
+path = "shopstack/shop"
+required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
+""",
+        encoding="utf-8",
+    )
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text(
+        secrets_path.read_text(encoding="utf-8") + f"GOOGLE_DRIVE_CREDENTIALS={rclone_config}\n",
+        encoding="utf-8",
+    )
+    secrets_path.chmod(0o600)
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    calls: list[list[str]] = []
+    output: list[str] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    inputs = iter(["3", "1", "y", "4"])
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    updated = app._guided_configure_backup(config)
+
+    assert updated is not None
+    assert [destination.name for destination in updated.settings.backup.destinations] == [
+        "google-drive"
+    ]
+    assert calls == [["validate", str(tmp_path), "--project", "shop"]]
+    rendered = "\n".join(output)
+    assert "Removed backup destination 'remote' (sftp)." in rendered
+    assert "does not delete remote backup data." in rendered
+
+
+def test_configure_backup_can_remove_last_destination_and_disable_scheduled_backups(
+    tmp_path: Path,
+) -> None:
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    calls: list[list[str]] = []
+    output: list[str] = []
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    inputs = iter(["3", "1", "y", "4"])
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    updated = app._guided_configure_backup(config)
+
+    assert updated is not None
+    assert updated.settings.backup.enabled is False
+    assert updated.settings.backup.destinations == []
+    assert calls == [["validate", str(tmp_path), "--project", "shop"]]
+    rendered = "\n".join(output)
+    assert "No destinations remain; periodic backups are disabled." in rendered

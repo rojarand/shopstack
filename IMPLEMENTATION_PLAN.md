@@ -392,3 +392,21 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Added `configure_backup_destinations` and `BackupDestinationEdit` to write multiple backup destinations while preserving the single-destination helper. The guided backup setup now offers SFTP only, Google Drive only or both, prompts for both destinations, deduplicates required secrets, validates configuration and initializes every configured repository. Manual `shopstack backup create` now stores a backup in all configured destinations by default and writes per-destination manifests, while `--destination` still selects a single destination. The menu `Create backup now` flow offers `All configured destinations` as the default when multiple destinations exist, a new `Configure backup storage` menu option lets existing projects switch to SFTP, Google Drive or both, and restore manifest lookup supports per-destination manifests. Updated backup, configuration and operations documentation and added tests for dual-destination configuration, guided setup, manual all-destination backup and manifest handling.
 - **Evidence:** `pytest` (276 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 115 files).
+
+## Google Drive rclone remote guidance and credential materialization
+
+- **Status:** Implemented.
+- **Delivered:** Added explicit menu explanation of what an rclone remote name is, including `rclone listremotes` and `rclone config` guidance. Added `GOOGLE_DRIVE_CREDENTIALS` validation and materialization: single-line base64 rclone configuration is decoded into a temporary mode-0600 file and passed to Restic through `RCLONE_CONFIG`, then removed after the operation. Updated secret guidance, backup documentation with a Google Drive rclone remote section, and tests for rclone credential handling.
+- **Evidence:** `pytest` (277 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 116 files).
+
+## Google Drive credential acquisition guidance
+
+- **Status:** Implemented in documentation.
+- **Delivered:** Expanded the Google Drive rclone remote documentation with concrete `rclone config` answers for a personal Google Drive remote, local browser authorization, verification with `rclone listremotes`/`rclone mkdir`, headless workstation authorization flow, `rclone config file` lookup, base64 encoding for `GOOGLE_DRIVE_CREDENTIALS`, and secret handling warnings.
+- **Evidence:** Documentation-only change; consistent with the implemented base64 rclone config materialization and secret validation.
+
+## Flexible backup destination management
+
+- **Status:** Implemented.
+- **Delivered:** `Configure backup storage` now manages existing backup destinations individually. For a project with configured destinations it shows the current list and offers adding or updating SFTP, adding or updating Google Drive, removing a destination, or finishing. Adding Google Drive preserves existing SFTP configuration and secrets without re-prompting for SFTP; updating or adding a destination only initializes that destination. Removing a destination preserves remaining destinations, does not delete remote backup data, and removing the last destination disables periodic backups via `disable_backup`. Added `disable_backup` configuration editing helper and tests for adding Google Drive to an existing SFTP project, removing one of two destinations, and removing the last destination.
+- **Evidence:** `pytest` (280 passed); `ruff check .`; `ruff format --check .`; `mypy`.

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from shopstack.backup import (
     BackupError,
+    decode_rclone_config,
     decode_sftp_private_key,
     destination_repository_url,
     project_backup_engine,
@@ -21,12 +22,17 @@ from shopstack.config import (
     ConfigurationError,
     ResolvedConfiguration,
     configure_backup_destinations,
+    disable_backup,
     enable_tls,
     generate_secret_value,
     load_configuration,
     secret_purpose,
 )
-from shopstack.config.models import EMAIL_PATTERN, IDENTIFIER_PATTERN
+from shopstack.config.models import (
+    EMAIL_PATTERN,
+    IDENTIFIER_PATTERN,
+    BackupDestinationSettings,
+)
 from shopstack.inspection import inspect_deployment, render_access_lines
 
 
@@ -396,7 +402,17 @@ class MenuApp:
                 f"  Instructions: see {self._doc_path('BACKUP.md')} section "
                 "'Backup secrets -> SFTP SSH key'."
             )
-        elif name in {"RESTIC_PASSWORD", "BACKUP_ENCRYPTION_KEY", "GOOGLE_DRIVE_CREDENTIALS"}:
+        elif name == "GOOGLE_DRIVE_CREDENTIALS":
+            self._output("  Provide the rclone config file content as a single-line base64 value.")
+            self._output("  Generate it on the host with: base64 -w0 ~/.config/rclone/rclone.conf")
+            self._output(
+                "  The config must contain the rclone remote name selected for Google Drive."
+            )
+            self._output(
+                f"  Instructions: see {self._doc_path('BACKUP.md')} section "
+                "'Google Drive rclone remote'."
+            )
+        elif name in {"RESTIC_PASSWORD", "BACKUP_ENCRYPTION_KEY"}:
             self._output(
                 f"  Instructions: see {self._doc_path('BACKUP.md')} section 'Backup secrets'."
             )
@@ -435,6 +451,12 @@ class MenuApp:
             if name == "BACKUP_SFTP_PRIVATE_KEY":
                 try:
                     decode_sftp_private_key(value)
+                except BackupError as exc:
+                    self._output(f"error: {exc}")
+                    continue
+            if name == "GOOGLE_DRIVE_CREDENTIALS":
+                try:
+                    decode_rclone_config(value)
                 except BackupError as exc:
                     self._output(f"error: {exc}")
                     continue
@@ -796,10 +818,282 @@ class MenuApp:
         self._resume_after_sync = True
         return True
 
+    @staticmethod
+    def _destination_edit(destination: BackupDestinationSettings) -> BackupDestinationEdit:
+        return BackupDestinationEdit(
+            name=destination.name,
+            destination_type=destination.type,
+            path=destination.path or "",
+            required_secrets=tuple(destination.required_secrets),
+            remote=destination.remote,
+            user=destination.user,
+            host=destination.host,
+        )
+
+    def _manage_backup_destinations(
+        self,
+        config: ResolvedConfiguration,
+    ) -> ResolvedConfiguration | None:
+        current = config
+        while True:
+            destinations = current.settings.backup.destinations
+            self._output("")
+            self._output("Current backup storage:")
+            if destinations:
+                for index, destination in enumerate(destinations, start=1):
+                    self._output(
+                        f"  {index}. {destination.name} ({destination.type}) -> "
+                        f"{destination_repository_url(destination)}"
+                    )
+            else:
+                self._output("  none configured (backups disabled)")
+            self._output("What do you want to do?")
+            self._output("  1. Add or update an SFTP destination")
+            self._output("  2. Add or update a Google Drive destination")
+            self._output("  3. Remove a destination")
+            self._output("  4. Done")
+            while True:
+                action = self._ask(
+                    "Choose 1, 2, 3 or 4",
+                    default="4" if destinations else "1",
+                )
+                if action in {"1", "sftp"}:
+                    updated = self._add_or_update_backup_destination(current, "sftp")
+                    break
+                if action in {"2", "google-drive", "google"}:
+                    updated = self._add_or_update_backup_destination(current, "google-drive")
+                    break
+                if action in {"3", "remove"}:
+                    updated = self._remove_backup_destination(current)
+                    break
+                if action in {"4", "done"}:
+                    return current
+                self._output("Enter 1, 2, 3 or 4.")
+            if updated is not None:
+                current = updated
+
+    def _add_or_update_backup_destination(
+        self,
+        config: ResolvedConfiguration,
+        destination_type: str,
+    ) -> ResolvedConfiguration | None:
+        force_secrets: set[str] = set()
+        current = config
+        while True:
+            existing = list(current.settings.backup.destinations)
+            default_name = "remote-sftp" if destination_type == "sftp" else "google-drive"
+            same_type = [d for d in existing if d.type == destination_type]
+            reference = same_type[0] if same_type else None
+            name_default: str | None = reference.name if reference is not None else default_name
+            while True:
+                if name_default is None:
+                    name = self._ask_identifier("Destination name")
+                else:
+                    name = self._ask_identifier("Destination name", default=name_default)
+                collision = next(
+                    (d for d in existing if d.name == name and d.type != destination_type),
+                    None,
+                )
+                if collision is None:
+                    break
+                self._output(
+                    f"Destination name '{name}' already exists as {collision.type}. "
+                    "Choose another name."
+                )
+                name_default = None
+            same = next((d for d in existing if d.name == name), None)
+            previous = same if same is not None else reference
+            remote: str | None = None
+            user: str | None = None
+            host: str | None = None
+            if destination_type == "sftp":
+                user = self._ask(
+                    "SFTP user",
+                    default=previous.user if previous and previous.user else "backup",
+                )
+                host = self._ask(
+                    "SFTP host",
+                    default=previous.host if previous and previous.host else None,
+                )
+                path = self._ask(
+                    "SFTP backup path",
+                    default=(
+                        previous.path
+                        if previous and previous.path
+                        else f"/srv/backups/{current.project_id}"
+                    ),
+                )
+                required_secrets = ["RESTIC_PASSWORD", "BACKUP_SFTP_PRIVATE_KEY"]
+            else:
+                self._output(
+                    "An rclone remote name is the saved name of a storage connection, "
+                    "not a folder or URL."
+                )
+                self._output("For example, if 'rclone listremotes' prints 'gdrive:', enter: gdrive")
+                self._output(
+                    "If no Google Drive remote exists yet, create one with 'rclone config'."
+                )
+                remote = self._ask(
+                    "rclone remote name (without colon)",
+                    default=previous.remote if previous and previous.remote else "gdrive",
+                )
+                path = self._ask(
+                    "Google Drive backup path",
+                    default=(
+                        previous.path
+                        if previous and previous.path
+                        else f"shopstack/{current.project_id}"
+                    ),
+                )
+                required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
+            edit = BackupDestinationEdit(
+                name=name,
+                destination_type=destination_type,
+                path=path,
+                required_secrets=tuple(required_secrets),
+                remote=remote,
+                user=user,
+                host=host,
+            )
+            edits = [self._destination_edit(d) for d in existing]
+            if same is not None:
+                edits = [edit if item.name == same.name else item for item in edits]
+            else:
+                edits.append(edit)
+            schedule = current.settings.backup.schedule or "0 2 * * *"
+            timezone = current.settings.backup.timezone or "UTC"
+            try:
+                configure_backup_destinations(
+                    self.root,
+                    current.project_id,
+                    destinations=edits,
+                    schedule=schedule,
+                    timezone=timezone,
+                )
+            except ConfigurationError as exc:
+                self._output(f"error: {exc}")
+                return None
+            self._ensure_named_secrets(current, required_secrets, force=force_secrets)
+            force_secrets = set()
+            updated = self._project_config(current.project_id)
+            if updated is None:
+                return None
+            self._active_config = updated
+            if not self._run(
+                [
+                    "validate",
+                    str(self.root),
+                    "--project",
+                    updated.project_id,
+                    "--require-secrets",
+                ]
+            ):
+                self._output("Correct the backup destination settings and try again.")
+                current = updated
+                continue
+            if self._run(
+                [
+                    "backup",
+                    "init",
+                    str(self.root),
+                    "--project",
+                    updated.project_id,
+                    "--destination",
+                    name,
+                ]
+            ):
+                self._output(f"Backup repository initialized for destination '{name}'.")
+                return updated
+            self._output(
+                "Backup repository initialization failed. Check the SFTP/rclone destination "
+                "settings and credentials."
+            )
+            if not self._confirm(
+                "Retry this destination configuration with corrected values?",
+                default=True,
+            ):
+                self._output(
+                    "Backup configuration saved, but repository initialization failed. "
+                    "Check destination credentials and run `shopstack backup init` later."
+                )
+                return updated
+            current = updated
+            force_secrets = {
+                secret_name
+                for secret_name in required_secrets
+                if secret_name in {"BACKUP_SFTP_PRIVATE_KEY", "GOOGLE_DRIVE_CREDENTIALS"}
+            }
+
+    def _remove_backup_destination(
+        self,
+        config: ResolvedConfiguration,
+    ) -> ResolvedConfiguration | None:
+        destinations = list(config.settings.backup.destinations)
+        if not destinations:
+            self._output("No backup destinations are configured.")
+            return config
+        self._output("Backup destinations:")
+        for index, destination in enumerate(destinations, start=1):
+            self._output(f"  {index}. {destination.name} ({destination.type})")
+        while True:
+            raw = self._ask("Select destination number or name to remove")
+            selected = next(
+                (
+                    destination
+                    for index, destination in enumerate(destinations, start=1)
+                    if raw == str(index) or raw == destination.name
+                ),
+                None,
+            )
+            if selected is not None:
+                break
+            self._output("Select a listed destination number or name.")
+        self._output(
+            f"Removing destination '{selected.name}' ({selected.type}) does not delete "
+            "remote backup data."
+        )
+        if not self._confirm(
+            f"Remove backup destination '{selected.name}' ({selected.type})?",
+            default=False,
+        ):
+            self._output("No destination removed.")
+            return config
+        remaining = [self._destination_edit(d) for d in destinations if d.name != selected.name]
+        if remaining:
+            configure_backup_destinations(
+                self.root,
+                config.project_id,
+                destinations=remaining,
+                schedule=config.settings.backup.schedule or "0 2 * * *",
+                timezone=config.settings.backup.timezone or "UTC",
+            )
+        else:
+            disable_backup(self.root, config.project_id)
+        updated = self._project_config(config.project_id)
+        if updated is None:
+            return None
+        self._active_config = updated
+        if not self._run(
+            [
+                "validate",
+                str(self.root),
+                "--project",
+                updated.project_id,
+            ]
+        ):
+            self._output("Backup configuration could not be validated.")
+            return None
+        self._output(f"Removed backup destination '{selected.name}' ({selected.type}).")
+        if not remaining:
+            self._output("No destinations remain; periodic backups are disabled.")
+        return updated
+
     def _guided_configure_backup(
         self,
         config: ResolvedConfiguration,
     ) -> ResolvedConfiguration | None:
+        if config.settings.backup.destinations:
+            return self._manage_backup_destinations(config)
         previous_choice: str | None = None
         previous: dict[str, dict[str, str]] = {}
         for existing_destination in config.settings.backup.destinations:
@@ -873,8 +1167,18 @@ class MenuApp:
                         "path": path,
                     }
                 else:
+                    self._output(
+                        "An rclone remote name is the saved name of a storage connection, "
+                        "not a folder or URL."
+                    )
+                    self._output(
+                        "For example, if 'rclone listremotes' prints 'gdrive:', enter: gdrive"
+                    )
+                    self._output(
+                        "If no Google Drive remote exists yet, create one with 'rclone config'."
+                    )
                     remote = self._ask(
-                        "rclone remote name",
+                        "rclone remote name (without colon)",
                         default=prev.get("remote", "gdrive"),
                     )
                     path = self._ask(

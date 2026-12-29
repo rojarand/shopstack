@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 from shopstack.backup.engine import ResticEngine
+from shopstack.backup.rclone import rclone_config_material
 from shopstack.backup.sftp import sftp_key_material
 from shopstack.config.loader import LoadedConfiguration
 
@@ -41,11 +42,19 @@ def project_backup_engine(
     encoded_key = (
         secret_value(loaded, "BACKUP_SFTP_PRIVATE_KEY") if repository.startswith("sftp:") else None
     )
-    with sftp_key_material(encoded_key) as material:
+    with ExitStack() as stack:
+        material = stack.enter_context(sftp_key_material(encoded_key))
         options = material.restic_options() if material is not None else []
+        environment: dict[str, str] = {}
+        if repository.startswith("rclone:"):
+            encoded_config = secret_value(loaded, "GOOGLE_DRIVE_CREDENTIALS")
+            if encoded_config is not None:
+                config_path = stack.enter_context(rclone_config_material(encoded_config))
+                environment["RCLONE_CONFIG"] = str(config_path)
         yield ResticEngine(
             repository,
             restic_bin=restic_bin,
             password=password,
             options=options,
+            environment=environment,
         )

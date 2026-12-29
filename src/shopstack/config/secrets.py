@@ -33,7 +33,8 @@ SECRET_PURPOSES: dict[str, str] = {
         "(not the Restic repository encryption password)"
     ),
     "GOOGLE_DRIVE_CREDENTIALS": (
-        "rclone credentials/configuration used to access the Google Drive backup remote"
+        "Base64-encoded rclone configuration file content used to access the Google Drive "
+        "backup remote"
     ),
 }
 

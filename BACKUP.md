@@ -12,7 +12,7 @@ Repository URLs are constructed from the destination type and its configured loc
 - `sftp` - `sftp:user@host:/path` using `user`, `host` and `path`.
 - `google-drive` - `rclone:remote:path` using `remote` and `path`.
 
-Project backup destinations are declared in configuration as documented in [Configuration](CONFIGURATION.md#settings-sections). Multiple destinations may be configured, for example both SFTP and Google Drive. The guided backup setup offers `sftp only`, `google-drive only` or `both`, and initializes each configured destination. `shopstack backup create` stores a backup in every configured destination by default when no destination is selected, writing one manifest per destination named `backup-manifest-<destination>.json`. Use `--destination NAME` to store only in one configured destination. If exactly one destination is configured it is used automatically. `--repository URL` remains available as an explicit override for ad hoc backups or before configuration exists. The interactive `Create backup now` flow offers `All configured destinations` as the default choice when multiple destinations exist.
+Project backup destinations are declared in configuration as documented in [Configuration](CONFIGURATION.md#settings-sections). Multiple destinations may be configured, for example both SFTP and Google Drive. For a new project the guided backup setup offers `sftp only`, `google-drive only` or `both`, and initializes each configured destination. For an existing project, `Configure backup storage` shows the current destinations and lets you add or update an SFTP destination, add or update a Google Drive destination, remove a destination, or finish. Existing destinations are preserved when adding another destination, so adding Google Drive to a shop that already uses SFTP does not require re-entering SFTP settings. Removing a destination does not delete remote backup data; removing the last destination disables periodic backups. `shopstack backup create` stores a backup in every configured destination by default when no destination is selected, writing one manifest per destination named `backup-manifest-<destination>.json`. Use `--destination NAME` to store only in one configured destination. If exactly one destination is configured it is used automatically. `--repository URL` remains available as an explicit override for ad hoc backups or before configuration exists. The interactive `Create backup now` flow offers `All configured destinations` as the default choice when multiple destinations exist.
 
 ## Backup set
 
@@ -51,7 +51,7 @@ For project backups, and for `backup snapshots`, `backup verify` and `restore` w
 
 - `RESTIC_PASSWORD` or `BACKUP_ENCRYPTION_KEY` - password that encrypts the Restic repository. Keep it safe; it is required to restore backups. The menu can generate a safe value for this.
 - `BACKUP_SFTP_PRIVATE_KEY` - SSH private key material used to authenticate the configured SFTP `user` to the backup server for an `sftp` destination. It is not the Restic repository encryption password. This is the content of the private key file, not a filesystem path. The menu points to the section below and explains the current limitation.
-- `GOOGLE_DRIVE_CREDENTIALS` - rclone credentials/configuration used to access the configured Google Drive remote for a `google-drive` destination.
+- `GOOGLE_DRIVE_CREDENTIALS` - the rclone configuration file content, as a single-line base64 value, used to access the configured Google Drive remote for a `google-drive` destination.
 
 The menu displays these explanations and the documentation location when prompting for secret values. Non-password credentials are not auto-generated.
 
@@ -130,6 +130,50 @@ BACKUP_SFTP_PRIVATE_KEY=<base64-output>
 ```
 
 The file must remain mode `0600`. Do not store the path to the key file and do not use the `.pub` public key. Shopstack decodes the value for each backup operation into a temporary mode-0600 key file, passes it to Restic's SSH SFTP invocation with `IdentitiesOnly=yes`, and removes the temporary file after the command. Host-key checking uses `StrictHostKeyChecking=accept-new` with a temporary known-hosts file per backup run.
+
+### Google Drive rclone remote
+
+Shopstack stores Google Drive backups through Restic's `rclone` backend. An rclone remote is a named storage connection saved in rclone's configuration file, for example a Google Drive account named `gdrive`.
+
+Create and authorize the remote with rclone on a machine with a web browser where rclone is installed:
+
+```sh
+rclone config
+```
+
+Typical answers for a personal Google Drive remote named `gdrive`:
+
+- `n` for a new remote
+- name: `gdrive`
+- storage type: `drive` (Google Drive)
+- `client_id` and `client_secret`: leave blank to use rclone's built-in client unless you use your own Google Cloud OAuth client
+- scope: `drive` for full backup access
+- `service_account_file`: leave blank for OAuth user authorization
+- advanced config: `n`
+- use web browser to authenticate: `y`
+- sign in to Google and grant rclone access
+- shared drive: `n` unless you use a Google Workspace Shared Drive
+- confirm: `y`
+
+Verify the remote:
+
+```sh
+rclone listremotes
+rclone mkdir gdrive:shopstack/example-shop
+```
+
+If `rclone listremotes` prints `gdrive:`, the rclone remote name is `gdrive`. Enter it in Shopstack without brackets, without a colon and without a path. The backup path is configured separately, for example `shopstack/example-shop`, and the resulting Restic repository URL is `rclone:gdrive:shopstack/example-shop`. If rclone does not accept `rclone mkdir`, confirm the Google account permission and that the target path is writable.
+
+For a headless server without a browser, run `rclone config` on a workstation with a browser, authorize Google Drive there, then copy the resulting `rclone.conf` to the host. Do not use a service-account JSON path that points to a host file, because Shopstack passes only the configuration content into the runtime container; prefer an OAuth rclone remote whose token is stored inside the config file.
+
+Check the config file location and encode it as a single-line base64 secret:
+
+```sh
+rclone config file
+base64 -w0 ~/.config/rclone/rclone.conf
+```
+
+Set the resulting value as `GOOGLE_DRIVE_CREDENTIALS` in `projects/<project-id>/secrets.env`. The configured remote name must exist as a `[gdrive]` section in that rclone configuration file. Shopstack validates the base64 config, decodes it into a temporary mode-0600 file for each backup operation, passes it to rclone through `RCLONE_CONFIG`, and removes the temporary file afterward. The `rclone.conf` content contains OAuth tokens and must be kept secret, mode `0600` in `secrets.env`, and never committed to Git.
 
 ## Scheduled backups
 

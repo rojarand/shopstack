@@ -4,6 +4,7 @@ from shopstack.config.edit import (
     BackupDestinationEdit,
     configure_backup,
     configure_backup_destinations,
+    disable_backup,
     enable_tls,
 )
 from shopstack.config.errors import ConfigurationError, Diagnostic
@@ -37,6 +38,7 @@ __all__ = [
     "Settings",
     "configure_backup",
     "configure_backup_destinations",
+    "disable_backup",
     "enable_tls",
     "generate_secret_value",
     "init_project",

@@ -203,6 +203,23 @@ def configure_backup_destinations(
     return _write_project(project_path, lines)
 
 
+def disable_backup(root: Path, project_id: str) -> Path:
+    """Disable periodic backups and remove configured destinations from project settings."""
+    root = Path(root)
+    project_path = root / "projects" / project_id / "project.toml"
+    lines = project_path.read_text(encoding="utf-8").splitlines()
+    lines = _remove_sections(
+        lines,
+        {"[settings.backup]", "[[settings.backup.destinations]]"},
+    )
+    lines = _replace_or_append_section(
+        lines,
+        "[settings.backup]",
+        ["enabled = false"],
+    )
+    return _write_project(project_path, lines)
+
+
 def configure_backup(
     root: Path,
     project_id: str,

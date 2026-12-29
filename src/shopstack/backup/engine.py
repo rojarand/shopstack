@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from shopstack.backup.errors import BackupError, VerifyError
@@ -58,16 +58,19 @@ class ResticEngine:
         restic_bin: str = "restic",
         password: str | None = None,
         options: Sequence[str] = (),
+        environment: Mapping[str, str] | None = None,
         runner: Runner = _subprocess_runner,
     ) -> None:
         self.repository = repository
         self.restic_bin = restic_bin
         self.password = password
         self.options = list(options)
+        self.environment = dict(environment or {})
         self._runner = runner
 
     def _env(self) -> dict[str, str]:
         env = dict(os.environ)
+        env.update(self.environment)
         if self.password is not None:
             env["RESTIC_PASSWORD"] = self.password
         return env

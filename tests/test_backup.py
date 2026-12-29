@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 from collections.abc import Sequence
@@ -710,8 +711,9 @@ required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
         encoding="utf-8",
     )
     secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    rclone_config = base64.b64encode(b"[gdrive]\ntype = drive\n").decode("ascii")
     secrets_path.write_text(
-        secrets_path.read_text(encoding="utf-8") + "GOOGLE_DRIVE_CREDENTIALS=gdrive-config\n",
+        secrets_path.read_text(encoding="utf-8") + f"GOOGLE_DRIVE_CREDENTIALS={rclone_config}\n",
         encoding="utf-8",
     )
     secrets_path.chmod(0o600)
