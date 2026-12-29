@@ -89,6 +89,69 @@ fix_ownership() {
 
 log "starting application entrypoint"
 
+ADMIN_DIR_FILE="$APP_ROOT/var/.shopstack-admin-dir"
+mkdir -p "$APP_ROOT/var"
+ADMIN_DIR_NAME=""
+if [ -f "$ADMIN_DIR_FILE" ]; then
+    ADMIN_DIR_NAME=$(tr -d '\r\n' < "$ADMIN_DIR_FILE")
+    if ! printf '%s' "$ADMIN_DIR_NAME" | grep -Eq '^admin[A-Za-z0-9_-]{8,32}$'; then
+        echo "shopstack: persisted admin directory name is invalid" >&2
+        exit 1
+    fi
+fi
+
+if [ -z "$ADMIN_DIR_NAME" ]; then
+    if [ -d "$APP_ROOT/admin" ]; then
+        admin_suffix=$(php -r 'echo bin2hex(random_bytes(8));')
+        ADMIN_DIR_NAME="admin${admin_suffix}"
+    else
+        for candidate in "$APP_ROOT"/admin*/; do
+            [ -d "$candidate" ] || continue
+            candidate_name=$(basename "$candidate")
+            [ "$candidate_name" = "admin" ] && continue
+            [ -f "$candidate/index.php" ] || continue
+            if grep -Eq '_PS_ADMIN_DIR_|AdminController' "$candidate/index.php"; then
+                if [ -n "$ADMIN_DIR_NAME" ]; then
+                    echo "shopstack: multiple non-default admin directories found" >&2
+                    exit 1
+                fi
+                ADMIN_DIR_NAME="$candidate_name"
+            fi
+        done
+        if [ -n "$ADMIN_DIR_NAME" ] \
+            && ! printf '%s' "$ADMIN_DIR_NAME" \
+                | grep -Eq '^admin[A-Za-z0-9_-]{8,32}$'; then
+            echo "shopstack: existing admin directory name is not safe to persist" >&2
+            exit 1
+        fi
+    fi
+fi
+
+if [ -z "$ADMIN_DIR_NAME" ]; then
+    echo "shopstack: cannot determine PrestaShop admin directory" >&2
+    exit 1
+fi
+
+ADMIN_DIR_TARGET="$APP_ROOT/$ADMIN_DIR_NAME"
+if [ -d "$APP_ROOT/admin" ]; then
+    if [ -e "$ADMIN_DIR_TARGET" ]; then
+        echo "shopstack: both default and secured admin directories exist" >&2
+        exit 1
+    fi
+    mv "$APP_ROOT/admin" "$ADMIN_DIR_TARGET"
+    log "renamed default admin directory to a secure name"
+elif [ ! -d "$ADMIN_DIR_TARGET" ]; then
+    echo "shopstack: expected admin directory '$ADMIN_DIR_NAME' is missing" >&2
+    exit 1
+fi
+
+if [ ! -f "$ADMIN_DIR_FILE" ]; then
+    printf '%s\n' "$ADMIN_DIR_NAME" > "$ADMIN_DIR_FILE.tmp"
+    chmod 600 "$ADMIN_DIR_FILE.tmp"
+    mv "$ADMIN_DIR_FILE.tmp" "$ADMIN_DIR_FILE"
+    log "persisted admin directory name"
+fi
+
 if [ -n "${PS_ADMIN_PASSWORD:-}" ]; then
     admin_password_length=${#PS_ADMIN_PASSWORD}
     if [ "$admin_password_length" -lt 8 ] || [ "$admin_password_length" -gt 72 ]; then

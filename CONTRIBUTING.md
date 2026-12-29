@@ -18,7 +18,8 @@ A host Python installation is **not** required and must not become a runtime or 
 - `src/shopstack/infrastructure/` - Docker Compose provider, planner and rendering.
 - `src/shopstack/cleanup.py` - planned destructive project deployment cleanup.
 - `src/shopstack/state/` - deployment state recording, drift and verification.
-- `src/shopstack/application/` - application retrieval, artifact build and health checks.
+- `src/shopstack/application/` - application retrieval, artifact build, health checks and PrestaShop live inspection probe.
+- `src/shopstack/inspection.py` - live, read-only deployment inspection and overview rendering.
 - `src/shopstack/customisation/` - development workspace, change detection and capture.
 - `src/shopstack/tls/` - ACME certificate lifecycle.
 - `src/shopstack/backup/` - Restic backup and restore subsystem.

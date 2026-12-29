@@ -16,6 +16,11 @@ from shopstack.application.prestashop import (
     render_artifact_dockerfile,
     render_entrypoint_script,
 )
+from shopstack.application.prestashop_inspection import (
+    PRESTASHOP_PROBE_SCRIPT,
+    PrestashopLiveFields,
+    parse_prestashop_probe,
+)
 from shopstack.application.retrieve import (
     retrieve_archive,
     sha256_file,
@@ -23,17 +28,20 @@ from shopstack.application.retrieve import (
 )
 
 __all__ = [
+    "PRESTASHOP_PROBE_SCRIPT",
     "ApplicationError",
     "BuildError",
     "BuildProvenance",
     "ChecksumError",
     "HealthCheckError",
     "HealthResult",
+    "PrestashopLiveFields",
     "RetrievalError",
     "artifact_image_name",
     "build_artifact",
     "check_http_health",
     "extract_distribution",
+    "parse_prestashop_probe",
     "render_artifact_dockerfile",
     "render_entrypoint_script",
     "retrieve_archive",

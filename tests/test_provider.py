@@ -166,3 +166,41 @@ def test_verify_volumes_and_networks(tmp_path: Path) -> None:
 
     assert provider.verify_volumes(["v1"]) == {"v1": True}
     assert provider.verify_networks(["n1"]) == {"n1": False}
+
+
+def test_provider_exec_readonly_runs_compose_exec(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        return _completed(stdout="probe output")
+
+    provider = DockerComposeProvider(tmp_path / "compose.yaml", "org/shop", runner=runner)
+
+    assert provider.exec_readonly("app", ["php", "-r", "echo 1;"]) == "probe output"
+    assert calls == [
+        [
+            "docker",
+            "compose",
+            "-f",
+            str(tmp_path / "compose.yaml"),
+            "-p",
+            "org/shop",
+            "exec",
+            "-T",
+            "app",
+            "php",
+            "-r",
+            "echo 1;",
+        ]
+    ]
+
+
+def test_provider_exec_readonly_reports_failure(tmp_path: Path) -> None:
+    def runner(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        return _completed(stderr="container is not running\n", code=1)
+
+    provider = DockerComposeProvider(tmp_path / "compose.yaml", "org/shop", runner=runner)
+
+    with pytest.raises(InfrastructureError, match="container is not running"):
+        provider.exec_readonly("app", ["true"])

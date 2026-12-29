@@ -25,6 +25,7 @@ from shopstack.config import (
     secret_purpose,
 )
 from shopstack.config.models import EMAIL_PATTERN, IDENTIFIER_PATTERN
+from shopstack.inspection import inspect_deployment, render_access_lines
 
 
 class MenuApp:
@@ -106,9 +107,9 @@ class MenuApp:
                         self._deploy_shop,
                     ),
                     (
-                        "Check shop status and health",
-                        "show drift, service status, volumes, networks and optional HTTP health",
-                        self._check_status,
+                        "Inspect or check a shop",
+                        "show access URLs, health, PrestaShop fields and TLS status",
+                        self._inspect_menu,
                     ),
                     (
                         "Manage TLS certificates",
@@ -322,8 +323,8 @@ class MenuApp:
             return ()
         return tuple(item.config for item in loaded)
 
-    def _select_project(self) -> ResolvedConfiguration | None:
-        projects = self._load_projects()
+    def _select_project(self, *, load_secrets: bool = True) -> ResolvedConfiguration | None:
+        projects = self._load_projects(load_secrets=load_secrets)
         if not projects:
             self._output(f"No projects found under {self.root}.")
             return None
@@ -969,18 +970,19 @@ class MenuApp:
         return str(self.root / relative)
 
     def _print_guided_summary(self, config: ResolvedConfiguration) -> None:
-        scheme = "https" if config.settings.tls.enabled else "http"
+        inspection = inspect_deployment(
+            config,
+            root=self.root,
+            state_dir=self.root / ".shopstack-state",
+        )
         self._output("")
         self._output(f"Guided setup complete for {config.organisation_id}/{config.project_id}.")
-        for domain in config.domains:
-            self._output(f"  Shop: {scheme}://{domain}/")
-        for domain in config.domains:
-            self._output(f"  Admin: {scheme}://{domain}/admin/")
-        self._output(f"  Admin email: admin@{config.domains[0]}")
-        self._output(
-            "  Admin password: stored as ADMIN_PASSWORD in "
-            f"{self._host_path(Path('projects') / config.project_id / 'secrets.env')}"
-        )
+        for line in render_access_lines(
+            inspection,
+            root=self.root,
+            host_workspace_root=self._host_workspace_root,
+        ):
+            self._output(line)
         project_relative = Path("projects") / config.project_id / "project.toml"
         lock_relative = Path("locks") / f"{config.project_id}.lock.json"
         self._output(f"  Configuration: {self._host_path(project_relative)}")
@@ -1134,10 +1136,50 @@ class MenuApp:
                 self._run(["verify", str(self.root), "--project", config.project_id])
         return 0
 
-    def _check_status(self) -> int:
-        config = self._select_project()
+    def _inspect_menu(self) -> int:
+        config = self._select_project(load_secrets=False)
         if config is None:
             return 0
+        self._choose(
+            f"Inspect {config.organisation_id}/{config.project_id}",
+            [
+                (
+                    "Overview and login access",
+                    "show shop/admin URLs, live state, paths and versions",
+                    lambda: self._inspect_command(config, fields_only=False),
+                ),
+                (
+                    "Status and health",
+                    "show drift, service status, volumes, networks and optional HTTP health",
+                    lambda: self._check_status(config),
+                ),
+                (
+                    "Inspect PrestaShop fields",
+                    "show live installation, SSL, theme, employee and module fields",
+                    lambda: self._inspect_command(config, fields_only=True),
+                ),
+                (
+                    "Show certificate status",
+                    "show domains and expiry for this project",
+                    lambda: self._tls_project_action("status", config),
+                ),
+                ("Back", "return to the main menu", lambda: None),
+            ],
+        )
+        return 0
+
+    def _inspect_command(self, config: ResolvedConfiguration, *, fields_only: bool) -> int:
+        argv = ["inspect", str(self.root), "--project", config.project_id]
+        if fields_only:
+            argv.append("--fields-only")
+        self._run(argv)
+        return 0
+
+    def _check_status(self, config: ResolvedConfiguration | None = None) -> int:
+        if config is None:
+            config = self._select_project()
+            if config is None:
+                return 0
         self._run(["status", str(self.root), "--project", config.project_id])
         verify_argv = ["verify", str(self.root), "--project", config.project_id]
         health_url = self._ask("Optional HTTP health URL", required=False)
@@ -1152,10 +1194,15 @@ class MenuApp:
             return ["--dns-file", dns_file]
         return []
 
-    def _tls_project_action(self, action: str) -> int:
-        config = self._select_project()
+    def _tls_project_action(
+        self,
+        action: str,
+        config: ResolvedConfiguration | None = None,
+    ) -> int:
         if config is None:
-            return 0
+            config = self._select_project()
+            if config is None:
+                return 0
         argv = ["tls", action, str(self.root), "--project", config.project_id]
         if action in {"issue", "renew"}:
             argv.extend(self._tls_extra_args(config))

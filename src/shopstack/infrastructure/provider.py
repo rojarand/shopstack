@@ -159,6 +159,27 @@ class DockerComposeProvider:
             result[name] = completed.returncode == 0
         return result
 
+    def exec_readonly(self, service: str, command: Sequence[str]) -> str:
+        """Run a read-only command inside a running service container."""
+        argv: list[str] = [
+            "docker",
+            "compose",
+            "-f",
+            str(self.compose_file),
+            "-p",
+            self.project_name,
+        ]
+        if self.env_file is not None:
+            argv.extend(["--env-file", str(self.env_file)])
+        argv.extend(["exec", "-T", service, *command])
+        completed = self.runner(argv)
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "").strip() or "command failed"
+            raise InfrastructureError(
+                f"cannot run inspection command in service '{service}': {detail}"
+            )
+        return completed.stdout
+
     def apply(self, plan: Plan) -> list[str]:
         """Apply a plan and return the commands that were executed."""
         results: list[str] = []

@@ -35,7 +35,7 @@ The artifact image name is deterministic: `shopstack-app-<organisation>-<project
 
 ## Runtime configuration and data
 
-The application service receives its database connection, domain, shop name and TLS mode as environment variables. When the project declares `ADMIN_PASSWORD`, the entrypoint runs the PrestaShop CLI installer non-interactively and creates the initial administrator account. Without `ADMIN_PASSWORD`, the web installer remains available for a manual first install. On every start of an installed shop, the entrypoint synchronizes PrestaShop's persisted SSL configuration (`PS_SSL_ENABLED` and `PS_SSL_ENABLED_EVERYWHERE`) with the desired `PS_ENABLE_SSL` setting, clears the regenerable PrestaShop production cache when the setting changes, and restores writable runtime directory ownership for `www-data`. This keeps TLS enable/disable applies and container replacements consistent with the persisted application volumes.
+The application service receives its database connection, domain, shop name and TLS mode as environment variables. At container start, if the application image still contains PrestaShop's default `/admin` directory, the entrypoint renames it before Apache starts to a random `admin<random>` directory name generated with PHP's cryptographic random source the first time it is needed. The generated name is stored in `/var/www/html/var/.shopstack-admin-dir` on the persistent application volume, so container replacements, rebuilds and restores preserve the admin URL. The entrypoint validates a stored or discovered name before using it, treats an already-renamed directory as idempotent, detects an existing non-default admin directory when upgrading from older deployments, and fails clearly when the stored directory is missing. This avoids PrestaShop's back-office login block that requires `/admin` to be renamed and keeps the live admin directory discoverable by `shopstack inspect`. When the project declares `ADMIN_PASSWORD`, the entrypoint runs the PrestaShop CLI installer non-interactively and creates the initial administrator account. Without `ADMIN_PASSWORD`, the web installer remains available for a manual first install. On every start of an installed shop, the entrypoint synchronizes PrestaShop's persisted SSL configuration (`PS_SSL_ENABLED` and `PS_SSL_ENABLED_EVERYWHERE`) with the desired `PS_ENABLE_SSL` setting, clears the regenerable PrestaShop production cache when the setting changes, and restores writable runtime directory ownership for `www-data`. This keeps TLS enable/disable applies and container replacements consistent with the persisted application volumes.
 
 Writable PrestaShop runtime data is mounted on named volumes so replacing the application container does not lose state:
 
@@ -64,6 +64,12 @@ Build provenance records:
 - Shopstack version and build time.
 
 Provenance is stored as `provenance.json` alongside deployment state, so the exact build inputs and output are auditable.
+
+## Live PrestaShop fields
+
+`shopstack inspect` and the interactive menu inspect a running PrestaShop deployment through a read-only probe inside the `app` container. The probe reports live installation state, whether the installer directory is present, the discovered admin directory, the first administrator email, shop domain and SSL configuration, database prefix, PrestaShop version, active theme, employee counts and enabled module count. It never returns password hashes, tokens or secret values, and it uses fixed read-only queries and environment-provided database connection settings.
+
+The probe does not create or read an installation metadata marker or rely on the persisted admin directory name as display truth. It discovers the actual admin directory from the live filesystem, while the entrypoint uses the persisted name only to keep the directory name stable across container and restore lifecycles. Observed fields are fetched on every inspection and are not stored in deployment state. The admin URL is shown only when PrestaShop is installed, an admin directory is discovered live, and the directory is not PrestaShop's blocked default `admin` name; otherwise the inspection reports why it is unavailable and, for the default name, instructs the operator to rebuild and apply the artifact.
 
 ## Application health checks
 

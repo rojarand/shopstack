@@ -85,6 +85,11 @@ from shopstack.ingress import (
     validate_installed_nginx_version,
     write_ingress_files,
 )
+from shopstack.inspection import (
+    inspect_deployment,
+    render_inspection_lines,
+    render_prestashop_field_lines,
+)
 from shopstack.logging import (
     host_resources,
     log_command_finish,
@@ -331,6 +336,33 @@ def build_parser() -> argparse.ArgumentParser:
                 "--health-url",
                 help="Application HTTP endpoint to probe as part of verification.",
             )
+
+    inspect_parser = subparsers.add_parser(
+        "inspect",
+        help="Inspect a shop using live discovery and recorded deployment context.",
+    )
+    inspect_parser.add_argument(
+        "root",
+        nargs="?",
+        default=Path("."),
+        type=Path,
+        help="Configuration repository root (default: current directory).",
+    )
+    inspect_parser.add_argument(
+        "--project",
+        dest="project_id",
+        help="Project identifier. Required when the repository has multiple projects.",
+    )
+    inspect_parser.add_argument(
+        "--state-dir",
+        type=Path,
+        help="State directory (default: <root>/.shopstack-state).",
+    )
+    inspect_parser.add_argument(
+        "--fields-only",
+        action="store_true",
+        help="Show only the live PrestaShop inspection fields.",
+    )
 
     destroy_parser = subparsers.add_parser(
         "destroy",
@@ -694,6 +726,19 @@ def _load_single_config(root: Path, project_id: str | None) -> ResolvedConfigura
     return _load_single(root, project_id).config
 
 
+def _load_single_config_without_secrets(
+    root: Path, project_id: str | None
+) -> ResolvedConfiguration:
+    loaded = load_configuration(root, project_id=project_id, load_secrets=False)
+    if len(loaded) != 1:
+        available = ", ".join(item.config.project_id for item in loaded)
+        raise VersioningError(
+            "command requires exactly one project; specify --project "
+            f"(available projects: {available})"
+        )
+    return loaded[0].config
+
+
 def _detect_shopstack_revision() -> str:
     configured = os.environ.get("SHOPSTACK_REVISION")
     if configured:
@@ -1043,6 +1088,35 @@ def _run_status(args: argparse.Namespace) -> int:
 
     _print_status(state, drift)
     return 1 if drift else 0
+
+
+def _run_inspect(args: argparse.Namespace) -> int:
+    try:
+        configuration = _load_single_config_without_secrets(
+            args.root,
+            args.project_id,
+        )
+        inspection = inspect_deployment(
+            configuration,
+            root=Path(args.root),
+            state_dir=_state_dir(args),
+        )
+    except _CLI_ERRORS as exc:
+        _print_error(exc)
+        return 1
+
+    host_workspace_root = os.environ.get("SHOPSTACK_HOST_WORKSPACE_ROOT")
+    if args.fields_only:
+        lines = render_prestashop_field_lines(inspection)
+    else:
+        lines = render_inspection_lines(
+            inspection,
+            root=Path(args.root),
+            state_dir=_state_dir(args),
+            host_workspace_root=host_workspace_root,
+        )
+    print("\n".join(lines))
+    return 0
 
 
 def _run_verify(args: argparse.Namespace) -> int:
@@ -2062,6 +2136,8 @@ def _dispatch(argv: Sequence[str] | None = None) -> int:
         return _run_apply(args)
     if args.command == "status":
         return _run_status(args)
+    if args.command == "inspect":
+        return _run_inspect(args)
     if args.command == "verify":
         return _run_verify(args)
     if args.command == "build":

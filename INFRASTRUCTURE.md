@@ -111,6 +111,18 @@ After a successful apply, Shopstack records the applied deployment state in a st
 
 Discrepancies are reported as drift: `missing`, `unmanaged`, `image-changed`, `config-changed`, `not-running` or `unknown`. Drift is reported without changing anything; a clean deployment reports `status: clean` (exit 0) and any drift reports `status: drifted` (exit 1).
 
+## Live inspection
+
+`shopstack inspect` reports configured, recorded and currently observed details for one project:
+
+```sh
+./bin/shopstack inspect examples/config --project example-shop
+```
+
+It shows configured domains, TLS/backup status, locked component versions, configuration/lock/secret/state paths, recorded deployment state and ingress, and live service state. The secrets file status reports existence and permissions without reading or printing secret values, and inspection does not require secret files to be valid. Use `--fields-only` to show only the live PrestaShop inspection fields described in [Live PrestaShop fields](APPLICATION.md#live-prestashop-fields).
+
+Live data is observed on every call and is never persisted or cached. Inspection reads the recorded Compose file, observes containers, and runs a read-only probe in the running `app` container. The admin URL is derived from the admin directory discovered in the live application filesystem. If there is no recorded deployment, the compose file is missing, the app container is not running or the probe fails, the output reports live inspection as unavailable with the reason and does not guess an admin URL. If the discovered admin directory is still PrestaShop's default `admin`, inspection reports the admin URL as unavailable because PrestaShop blocks back-office login until the directory is renamed, and instructs the operator to rebuild and apply the artifact. The entrypoint persists the generated secure admin directory name in `/var/www/html/var/.shopstack-admin-dir` on the persistent `var` volume so deployment replacement and restore keep the same admin URL; `shopstack inspect` still discovers the live directory rather than trusting that file blindly. The command is read-only and exits 0 when it successfully reports the inspection state.
+
 ## Verification
 
 `shopstack verify` checks container running state, configuration match, named volumes and networks:

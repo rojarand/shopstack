@@ -151,6 +151,12 @@ def test_render_entrypoint_script_is_deterministic_and_complete() -> None:
     assert '"$APP_ROOT/config/themes" 2>/dev/null || true' in first
     assert '"$APP_ROOT/download" "$APP_ROOT/app/config" "$APP_ROOT/config/themes"' in first
     assert "PS_ADMIN_PASSWORD must be between 8 and 72 characters" in first
+    assert 'ADMIN_DIR_FILE="$APP_ROOT/var/.shopstack-admin-dir"' in first
+    assert "random_bytes(8)" in first
+    assert 'mv "$APP_ROOT/admin" "$ADMIN_DIR_TARGET"' in first
+    assert "renamed default admin directory to a secure name" in first
+    assert "persisted admin directory name" in first
+    assert "grep -Eq '^admin[A-Za-z0-9_-]{8,32}$'" in first
     assert "PS_SSL_ENABLED_EVERYWHERE" in first
     assert "PDO::ATTR_ERRMODE" in first
     assert 'rm -rf "$APP_ROOT/var/cache/prod"' in first

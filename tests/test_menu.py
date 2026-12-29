@@ -35,7 +35,54 @@ def test_menu_exits_and_prints_parenthetical_descriptions(tmp_path: Path) -> Non
     rendered = "\n".join(output)
     assert "Shopstack menu" in rendered
     assert "1. Set up a new shop (" in rendered
+    assert "3. Inspect or check a shop (" in rendered
     assert "10. Exit (leave the interactive menu)" in rendered
+
+
+def test_menu_inspect_overview_delegates_to_inspect_command(tmp_path: Path) -> None:
+    write_config(tmp_path)
+    calls: list[list[str]] = []
+    output: list[str] = []
+    input_values = iter(["3", "1", "10"])
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [["inspect", str(tmp_path), "--project", "shop"]]
+    rendered = "\n".join(output)
+    assert "Inspect org/shop" in rendered
+    assert "Inspect PrestaShop fields" in rendered
+
+
+def test_menu_inspect_fields_delegates_to_fields_only(tmp_path: Path) -> None:
+    write_config(tmp_path)
+    calls: list[list[str]] = []
+    input_values = iter(["3", "3", "10"])
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(input_values),
+        output=lambda _line: None,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    assert calls == [["inspect", str(tmp_path), "--project", "shop", "--fields-only"]]
 
 
 def test_menu_deploy_flow_delegates_to_existing_commands(tmp_path: Path) -> None:
@@ -469,7 +516,9 @@ def test_menu_resumes_guided_setup_after_host_sync(tmp_path: Path) -> None:
     rendered = "\n".join(output)
     assert "Continuing guided setup for org/shop" in rendered
     assert "Guided setup complete for org/shop." in rendered
+    assert "Admin: unavailable (no recorded deployment)" in rendered
     assert "TLS: enabled; Backup: configured" in rendered
+    assert "/admin/" not in rendered
     assert not (wizard_dir / "wizard.json").exists()
 
 
