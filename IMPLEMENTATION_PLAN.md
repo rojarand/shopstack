@@ -416,3 +416,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Removed persisted `RCLONE_VERSION`/`RESTIC_VERSION` build environment variables from the runtime image by passing build arguments directly to the installer script, and stripped `RCLONE_VERSION` from the child environment used by `ResticEngine` so rclone cannot interpret it as the boolean `--version` flag. Changed backup destination removal confirmation to default to yes, so pressing Enter removes the selected destination instead of looping back without removing it.
 - **Evidence:** Added test that `ResticEngine` strips `RCLONE_VERSION` while preserving `RCLONE_CONFIG`; updated menu removal test to cover default confirmation. `pytest` (281 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 116 files).
+
+## Product image upload WebP support
+
+- **Status:** Implemented; root cause reproduced against the running shop.
+- **Delivered:** Added `libwebp-dev` and GD `--with-webp` configuration to the PrestaShop artifact Dockerfile so PHP provides `imagecreatefromwebp` and WebP image handling required by PrestaShop 8.2 product image uploads. Updated application build documentation and artifact Dockerfile test assertions.
+- **Evidence:** Running shop logs showed `request.CRITICAL: Uncaught PHP Exception Symfony\\Component\\ErrorHandler\\Error\\UndefinedFunctionError: Attempted to call function "imagecreatefromwebp" from the global namespace. at /var/www/html/classes/ImageManager.php line 616` for every image upload attempt. `pytest`; `ruff check .`; `ruff format --check .`; `mypy`.

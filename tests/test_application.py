@@ -130,6 +130,8 @@ def test_render_artifact_dockerfile_is_deterministic() -> None:
     assert "docker-php-ext-install" in first
     assert "mysqli" in first
     assert "pdo_mysql" in first
+    assert "libwebp-dev" in first
+    assert "--with-webp" in first
     assert "ENTRYPOINT" in first
     assert "EXPOSE 80" in first
 

@@ -18,7 +18,7 @@ Resolution selects a compatible stable release and copies the verified archive c
 1. retrieve the pinned upstream archive;
 2. verify its SHA-256 checksum;
 3. extract it into a clean build context (PrestaShop publishes a wrapper zip with a nested application archive, which is flattened);
-4. render a deterministic Dockerfile that layers the application onto the locked PHP runtime image and installs the PHP extensions PrestaShop requires (`mysqli`, `pdo_mysql`, `gd`, `intl`, `mbstring`, `zip`, `curl`, `bcmath`);
+4. render a deterministic Dockerfile that layers the application onto the locked PHP runtime image and installs the PHP extensions PrestaShop requires (`mysqli`, `pdo_mysql`, `gd` with JPEG, PNG, FreeType and WebP support, `intl`, `mbstring`, `zip`, `curl`, `bcmath`);
 5. add the container entrypoint that waits for the database, runs PrestaShop's non-interactive `install/index_cli.php` when `PS_ADMIN_PASSWORD` is supplied, and removes the installer directory after successful installation;
 6. build the immutable artifact image;
 7. record build provenance.

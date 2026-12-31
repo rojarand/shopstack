@@ -21,8 +21,9 @@ def render_artifact_dockerfile(base_image: str) -> str:
         "RUN apt-get update \\\n"
         "    && apt-get install -y --no-install-recommends \\\n"
         "        libcurl4-openssl-dev libfreetype6-dev libicu-dev \\\n"
-        "        libjpeg62-turbo-dev libonig-dev libpng-dev libzip-dev unzip \\\n"
-        "    && docker-php-ext-configure gd --with-freetype --with-jpeg \\\n"
+        "        libjpeg62-turbo-dev libonig-dev libpng-dev libwebp-dev \\\n"
+        "        libzip-dev unzip \\\n"
+        "    && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \\\n"
         '    && docker-php-ext-install -j"$(nproc)" \\\n'
         "        bcmath curl gd intl mbstring mysqli pdo_mysql zip \\\n"
         "    && a2enmod rewrite \\\n"
