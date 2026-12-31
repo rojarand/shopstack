@@ -765,3 +765,20 @@ required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
     captured = capsys.readouterr()
     assert "destination: remote" in captured.out
     assert "destination: google-drive" in captured.out
+
+
+def test_restic_engine_removes_rclone_version_from_child_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RCLONE_VERSION", "1.76.1")
+    monkeypatch.setenv("RCLONE_CONFIG", "/tmp/rclone.conf")
+    captured: dict[str, str] = {}
+
+    def runner(argv: Sequence[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        captured.update(env)
+        return subprocess.CompletedProcess([], 0, "[]", "")
+
+    engine = ResticEngine("/tmp/repo", runner=runner)
+    assert engine.snapshots() == []
+    assert "RCLONE_VERSION" not in captured
+    assert captured["RCLONE_CONFIG"] == "/tmp/rclone.conf"

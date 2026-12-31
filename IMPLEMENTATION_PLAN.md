@@ -410,3 +410,9 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** `Configure backup storage` now manages existing backup destinations individually. For a project with configured destinations it shows the current list and offers adding or updating SFTP, adding or updating Google Drive, removing a destination, or finishing. Adding Google Drive preserves existing SFTP configuration and secrets without re-prompting for SFTP; updating or adding a destination only initializes that destination. Removing a destination preserves remaining destinations, does not delete remote backup data, and removing the last destination disables periodic backups via `disable_backup`. Added `disable_backup` configuration editing helper and tests for adding Google Drive to an existing SFTP project, removing one of two destinations, and removing the last destination.
 - **Evidence:** `pytest` (280 passed); `ruff check .`; `ruff format --check .`; `mypy`.
+
+## Fix rclone initialization and destination removal confirmation
+
+- **Status:** Implemented.
+- **Delivered:** Removed persisted `RCLONE_VERSION`/`RESTIC_VERSION` build environment variables from the runtime image by passing build arguments directly to the installer script, and stripped `RCLONE_VERSION` from the child environment used by `ResticEngine` so rclone cannot interpret it as the boolean `--version` flag. Changed backup destination removal confirmation to default to yes, so pressing Enter removes the selected destination instead of looping back without removing it.
+- **Evidence:** Added test that `ResticEngine` strips `RCLONE_VERSION` while preserving `RCLONE_CONFIG`; updated menu removal test to cover default confirmation. `pytest` (281 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 116 files).

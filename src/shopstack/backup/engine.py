@@ -70,6 +70,9 @@ class ResticEngine:
 
     def _env(self) -> dict[str, str]:
         env = dict(os.environ)
+        # RCLONE_VERSION is a build argument that rclone interprets as the
+        # boolean --version flag when inherited by a child process.
+        env.pop("RCLONE_VERSION", None)
         env.update(self.environment)
         if self.password is not None:
             env["RESTIC_PASSWORD"] = self.password

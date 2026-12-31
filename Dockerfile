@@ -61,18 +61,18 @@ COPY docker/runtime-entrypoint.sh /usr/local/bin/shopstack-runtime
 # Install the pinned Restic and rclone binaries for the backup subsystem.
 ARG RESTIC_VERSION=0.20.0
 ARG RCLONE_VERSION=1.76.1
-ENV RESTIC_VERSION=$RESTIC_VERSION RCLONE_VERSION=$RCLONE_VERSION
-RUN python3 - <<'PY'
+RUN python3 - "$RESTIC_VERSION" "$RCLONE_VERSION" <<'PY'
 import bz2
 import os
 import shutil
+import sys
 import urllib.request
 import zipfile
 
 machine = os.uname().machine
 arch = "arm64" if machine == "aarch64" else "amd64"
-restic_version = os.environ["RESTIC_VERSION"]
-rclone_version = os.environ["RCLONE_VERSION"]
+restic_version = sys.argv[1]
+rclone_version = sys.argv[2]
 
 
 def download(url, destination):

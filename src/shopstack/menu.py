@@ -1054,7 +1054,7 @@ class MenuApp:
         )
         if not self._confirm(
             f"Remove backup destination '{selected.name}' ({selected.type})?",
-            default=False,
+            default=True,
         ):
             self._output("No destination removed.")
             return config

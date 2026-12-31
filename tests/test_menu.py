@@ -1288,7 +1288,7 @@ required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
         calls.append(list(argv))
         return 0
 
-    inputs = iter(["3", "1", "y", "4"])
+    inputs = iter(["3", "1", "", "4"])
     app = MenuApp(
         runner,
         root=tmp_path,
