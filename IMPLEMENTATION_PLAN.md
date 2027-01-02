@@ -440,3 +440,21 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Removed preflight sudo prompting before the menu. The launcher now passes host timer-pending flags into the menu and reads them after exit. The menu displays a notice below the main options only when host nginx or timer changes are pending: `Pending host changes: to take effect, you will be asked for your sudo password when you exit the menu.` Backup configuration changes that enable backups mark the host timer pending; TLS enabling marks the TLS timer pending; nginx apply/TLS/destroy continue to mark host synchronization pending. When nothing needs host application, no password notice is shown and the launcher does not prompt for sudo. The launcher still prints context before any sudo prompt that is actually required on exit.
 - **Evidence:** Updated launcher and menu tests for no preflight prompt, pending-notice display below menu options, backup transition marking and existing-destination changes not re-marking timer installation. `pytest` (284 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 116 files); `sh -n bin/shopstack` passed.
+
+## Automatic deployment .gitignore scaffolding
+
+- **Status:** Implemented.
+- **Delivered:** `shopstack init` now creates a deployment `.gitignore` before project secrets can exist, excluding `.shopstack-state/`, `restore-*/`, `.shopstack-workspaces/`, `secrets.env`, `secrets.env.*` except `secrets.env.example`, `*.secrets.env`, `*.secrets.toml` and local `.env` files except `.env.example`. Existing `.gitignore` files are preserved and only missing required rules are appended; rollback restores or removes `.gitignore` if scaffolding fails. Added the same `.gitignore` to the existing `rojarand-group` deployment. Updated `SPECIFICATION.md`, `CONFIGURATION.md` and `OPERATIONS.md`.
+- **Evidence:** Added tests for creating `.gitignore` and preserving/merging existing rules. `pytest`; `ruff check .`; `ruff format --check .`; `mypy`.
+
+## Deployment README scaffolding and example README
+
+- **Status:** Implemented.
+- **Delivered:** `shopstack init` now creates a starter deployment `README.md` when none exists with project identity, safety rules, common lifecycle and backup commands, restore guidance and framework documentation pointers; existing README files are preserved. Added tests for creating and preserving deployment READMEs and updated the specification, configuration and operations documentation. Added a detailed `README.md` to the existing `/home/zebul/projects/sandbox/rojarand-group` example deployment describing that it is an example project, its identity, secrets and generated files, commands, backups and recovery.
+- **Evidence:** `pytest` (tests added for README scaffolding and preservation); `ruff check .`; `ruff format --check .`; `mypy`.
+
+## Generalised README command paths
+
+- **Status:** Implemented.
+- **Delivered:** Removed hardcoded launcher and documentation paths from the generated deployment `README.md` scaffold and the example `rojarand-group` README. Both now refer to `$SHOPSTACK` as the path to the user's Shopstack launcher and to the Shopstack framework documentation generically.
+- **Evidence:** Updated README scaffolding test to assert `$SHOPSTACK` usage and no `/path/to/` placeholder. `pytest`; `ruff check .`; `ruff format --check .`; `mypy`.

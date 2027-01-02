@@ -69,7 +69,7 @@ The menu also includes `Clean up a shop deployment`, which requires typing the p
      --domain www.shop-a.example.com
    ```
 
-3. Create `projects/shop-a/secrets.env` from the generated template and apply the rules in [Secrets](CONFIGURATION.md#secrets).
+3. Create `projects/shop-a/secrets.env` from the generated template and apply the rules in [Secrets](CONFIGURATION.md#secrets). `shopstack init` creates or updates the deployment `.gitignore` so secret files, generated state and restore scratch directories are ignored before secrets are added, and creates a starter deployment `README.md` when none exists.
 4. Validate the repository using the command reference in [Validation](CONFIGURATION.md#validation).
 5. Resolve the deployment lock using the command reference in [Versioning CLI usage](VERSIONING.md#cli-usage).
 6. Build the immutable application artifact using the command reference in [Artifact build](APPLICATION.md#artifact-build).

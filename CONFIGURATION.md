@@ -26,7 +26,7 @@ A deployment/configuration repository uses this layout:
 
 A complete non-secret example is available in [`examples/config`](examples/config). The corresponding secret template is [`examples/config/projects/example-shop/secrets.env.example`](examples/config/projects/example-shop/secrets.env.example).
 
-Use `shopstack init` to create a compliant organisation/project skeleton and `secrets.env.example` template; the scaffold command is documented only in the [New shop runbook](OPERATIONS.md#2-new-shop-runbook). Generated projects declare `DATABASE_PASSWORD` and `ADMIN_PASSWORD`. `ADMIN_PASSWORD` enables non-interactive PrestaShop CLI installation when the application container starts.
+Use `shopstack init` to create a compliant organisation/project skeleton, `secrets.env.example` template, deployment `.gitignore` and starter `README.md`; the scaffold command is documented only in the [New shop runbook](OPERATIONS.md#2-new-shop-runbook). Generated projects declare `DATABASE_PASSWORD` and `ADMIN_PASSWORD`. `ADMIN_PASSWORD` enables non-interactive PrestaShop CLI installation when the application container starts.
 
 ## Precedence
 
@@ -132,7 +132,7 @@ Declared secrets may also be supplied through environment variables named exactl
 
 A value supplied in the file takes precedence over the environment. An empty value is an error regardless of source. With `--require-secrets` and no `secrets.env` file, all declared secrets are resolved from the environment; any missing or empty secret is reported without printing values.
 
-`.gitignore` excludes `secrets.env`, `*.secrets.env`, `*.secrets.toml` and local `.env` files while keeping `.example` templates tracked.
+`shopstack init` creates a deployment `.gitignore` when missing or adds missing rules to an existing one without overwriting custom rules. It excludes `secrets.env`, `*.secrets.env`, `*.secrets.toml`, local `.env` files and generated state/restore directories while keeping `.example` templates tracked.
 
 ## Validation
 

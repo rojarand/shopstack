@@ -354,3 +354,127 @@ def test_config_edit_helpers_support_multiple_backup_destinations(tmp_path: Path
         "BACKUP_SFTP_PRIVATE_KEY",
         "GOOGLE_DRIVE_CREDENTIALS",
     }
+
+
+def test_init_creates_gitignore_for_secrets_and_generated_state(tmp_path: Path) -> None:
+    root = tmp_path / "config"
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--organisation",
+                "org",
+                "--organisation-name",
+                "Example Organisation",
+                "--project",
+                "shop",
+                "--name",
+                "Example Shop",
+                "--domain",
+                "shop.example.com",
+            ]
+        )
+        == 0
+    )
+
+    gitignore = (root / ".gitignore").read_text(encoding="utf-8")
+    assert ".shopstack-state/" in gitignore
+    assert "restore-*/" in gitignore
+    assert "secrets.env" in gitignore
+    assert "*.secrets.env" in gitignore
+    assert "*.secrets.toml" in gitignore
+    assert "!.env.example" in gitignore
+
+
+def test_init_preserves_existing_gitignore_and_adds_missing_secret_rules(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "config"
+    root.mkdir()
+    (root / ".gitignore").write_text("# custom rule\ncustom-file\nsecrets.env\n", encoding="utf-8")
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--organisation",
+                "org",
+                "--organisation-name",
+                "Example Organisation",
+                "--project",
+                "shop",
+                "--name",
+                "Example Shop",
+                "--domain",
+                "shop.example.com",
+            ]
+        )
+        == 0
+    )
+
+    gitignore = (root / ".gitignore").read_text(encoding="utf-8")
+    assert "# custom rule" in gitignore
+    assert "custom-file" in gitignore
+    assert gitignore.splitlines().count("secrets.env") == 1
+    assert ".shopstack-state/" in gitignore
+    assert "*.secrets.env" in gitignore
+
+
+def test_init_creates_readme_scaffold(tmp_path: Path) -> None:
+    root = tmp_path / "config"
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--organisation",
+                "org",
+                "--organisation-name",
+                "Example Organisation",
+                "--project",
+                "shop",
+                "--name",
+                "Example Shop",
+                "--domain",
+                "shop.example.com",
+            ]
+        )
+        == 0
+    )
+
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert "# Shopstack deployment: Example Shop" in readme
+    assert "`org/shop`" in readme
+    assert "`shop.example.com`" in readme
+    assert "secrets.env" in readme
+    assert "$SHOPSTACK menu" in readme
+    assert "/path/to/" not in readme
+    assert "backup create . --project shop" in readme
+
+
+def test_init_preserves_existing_readme(tmp_path: Path) -> None:
+    root = tmp_path / "config"
+    root.mkdir()
+    (root / "README.md").write_text("# Custom deployment notes\n", encoding="utf-8")
+    assert (
+        main(
+            [
+                "init",
+                str(root),
+                "--organisation",
+                "org",
+                "--organisation-name",
+                "Example Organisation",
+                "--project",
+                "shop",
+                "--name",
+                "Example Shop",
+                "--domain",
+                "shop.example.com",
+            ]
+        )
+        == 0
+    )
+
+    assert (root / "README.md").read_text(encoding="utf-8") == "# Custom deployment notes\n"

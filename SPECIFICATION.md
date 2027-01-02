@@ -15,6 +15,8 @@
 
 - All non-secret configuration, schemas, templates, Dockerfiles, Compose definitions, compatibility data, deployment/backup policies, examples, documentation and tests MUST be version-controlled.
 - Actual secret values MUST NOT be committed.
+- Project scaffolding MUST create or update a deployment `.gitignore` covering secret files, generated state and restore scratch directories before secret files can be created, preserving unrelated existing ignore rules.
+- Project scaffolding MUST create a deployment `README.md` with basic project identity, safety rules and common command guidance when no README exists, preserving an existing README.
 - Configuration MUST be schema-validated.
 - Configuration precedence MUST be deterministic and documented.
 - Project configuration MUST support optional and configurable services.
@@ -139,6 +141,7 @@ Initial backup destinations MUST include:
 - Secret names, schemas and examples MUST be version-controlled; secret values MUST NOT.
 - Initial secret sources MUST include project-specific files and environment variables.
 - Secret files MUST be gitignored and protected by restrictive permissions.
+- Shopstack scaffolding MUST install safe default ignore rules for secret files automatically rather than relying on the operator to create them.
 - External secret providers MAY be added later.
 - Secrets MUST be redacted from logs and excluded from ordinary manifests/state.
 - Credentials used for Google Drive, remote Linux backup, DNS APIs and databases MUST be treated as secrets.
