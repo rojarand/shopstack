@@ -43,9 +43,9 @@ Options:
 
 Every successful `tls issue` or `tls renew` stages the new certificate and key into the host-visible ingress state directory. The host launcher then synchronizes and reloads host nginx as documented in [Host ingress](INFRASTRUCTURE.md#host-ingress).
 
-`shopstack tls renew --all` renews every TLS-enabled project in the repository that is within the renewal window. The host launcher installs and updates a daily host schedule automatically whenever any project in the deployment repository has TLS enabled; no manual timer command is required.
+`shopstack tls renew --all` renews every TLS-enabled project in the repository that is within the renewal window. The host launcher installs and updates a daily host schedule automatically whenever any project in the deployment repository has TLS enabled, and stops and removes it when no remaining project needs it; no manual timer command is required.
 
-The underlying installer (`scripts/install-tls-timer.sh`) installs a systemd timer when systemd is available and otherwise writes `/etc/cron.d/shopstack-tls-renew`. The timer runs as the deployment repository owner so created files keep the correct ownership. The launcher also re-runs the installer if the timer is missing, disabled, inactive or points at a different deployment repository.
+The underlying installer (`scripts/install-tls-timer.sh`) installs a systemd timer when systemd is available and otherwise writes `/etc/cron.d/shopstack-tls-renew`; `scripts/remove-host-timer.sh` stops and removes it when no remaining project needs it. The timer runs as the deployment repository owner so created files keep the correct ownership. The launcher also re-runs the installer if the timer is missing, disabled, inactive or points at a different deployment repository.
 
 ## Local testing
 

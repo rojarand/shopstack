@@ -73,10 +73,17 @@ def test_cleanup_plan_and_execute_remove_runtime_ingress_state_and_config(tmp_pa
 
     removed = execute_cleanup(plan, runner=runner)
 
-    assert len(calls) == 2
+    assert len(calls) == 3
     assert "--env-file" not in calls[0]
     assert calls[0][-3:] == ["down", "--volumes", "--remove-orphans"]
-    assert calls[1] == ["docker", "image", "rm", "shopstack-app-org-shop:8.2.0"]
+    assert calls[1] == [
+        "docker",
+        "ps",
+        "-aq",
+        "--filter",
+        "label=com.docker.compose.project=org-shop",
+    ]
+    assert calls[2] == ["docker", "image", "rm", "shopstack-app-org-shop:8.2.0"]
     assert not plan.project_dir.exists()
     assert not plan.lock_path.exists()
     assert not plan.state_dir.exists()
@@ -170,3 +177,29 @@ def test_cleanup_commands_remove_state_volumes_without_compose_file(tmp_path: Pa
 
     assert any(command[:3] == ["docker", "volume", "rm"] for command in commands)
     assert all(command[1] != "compose" for command in commands)
+
+
+def test_cleanup_removes_associated_containers_without_compose_file(tmp_path: Path) -> None:
+    _prepare_deployment(tmp_path)
+    compose_file = tmp_path / ".shopstack-state" / "org" / "shop" / "compose.yaml"
+    compose_file.unlink()
+
+    plan = plan_cleanup(tmp_path, organisation_id="org", project_id="shop")
+    calls: list[list[str]] = []
+
+    def runner(argv: Sequence[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        if argv[:2] == ["docker", "ps"]:
+            return subprocess.CompletedProcess(list(argv), 0, "container-b\ncontainer-a\n", "")
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    execute_cleanup(plan, runner=runner)
+
+    rm_call = ["docker", "rm", "-f", "container-a", "container-b"]
+    assert rm_call in calls
+    rm_index = calls.index(rm_call)
+    volume_rm_indices = [
+        index for index, argv in enumerate(calls) if argv[:3] == ["docker", "volume", "rm"]
+    ]
+    assert volume_rm_indices
+    assert all(rm_index < index for index in volume_rm_indices)

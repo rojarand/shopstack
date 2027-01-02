@@ -339,6 +339,34 @@ timer_needs_install() {
     return 0
 }
 
+timer_needs_remove() {
+    kind=$1
+    project_has_enabled_setting "$kind" && return 1
+    case "$kind" in
+        backup)
+            service_name=shopstack-backup-scheduled.service
+            timer_name=shopstack-backup-scheduled.timer
+            cron_file=/etc/cron.d/shopstack-backup
+            ;;
+        tls)
+            service_name=shopstack-tls-renew.service
+            timer_name=shopstack-tls-renew.timer
+            cron_file=/etc/cron.d/shopstack-tls-renew
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    service_path="/etc/systemd/system/$service_name"
+    if grep -Fxq "WorkingDirectory=$WORKSPACE_ROOT" "$service_path" 2>/dev/null; then
+        return 0
+    fi
+    if grep -Fq "cd $WORKSPACE_ROOT &&" "$cron_file" 2>/dev/null; then
+        return 0
+    fi
+    return 1
+}
+
 install_host_timer_script() {
     kind=$1
     if [ "$kind" = "backup" ]; then
@@ -351,9 +379,22 @@ install_host_timer_script() {
     return 0
 }
 
+remove_host_timer_script() {
+    kind=$1
+    script="$REPO_ROOT/scripts/remove-host-timer.sh"
+    log "stopping host $kind timer for $WORKSPACE_ROOT"
+    sudo_run "$script" "$WORKSPACE_ROOT" "$kind" || return 1
+    return 0
+}
+
 ensure_host_timers() {
     for kind in backup tls; do
-        if timer_needs_install "$kind"; then
+        if timer_needs_remove "$kind"; then
+            if ! remove_host_timer_script "$kind"; then
+                echo "warning: could not stop the Shopstack $kind host timer; ensure the launcher has sudo access." >&2
+                log "failed to stop host $kind timer"
+            fi
+        elif timer_needs_install "$kind"; then
             if ! install_host_timer_script "$kind"; then
                 echo "warning: could not install the Shopstack $kind host timer; ensure the launcher has sudo access." >&2
                 log "failed to install host $kind timer"
@@ -363,12 +404,12 @@ ensure_host_timers() {
 }
 
 while :; do
-    if timer_needs_install backup; then
+    if timer_needs_install backup || timer_needs_remove backup; then
         HOST_BACKUP_TIMER_PENDING=1
     else
         HOST_BACKUP_TIMER_PENDING=0
     fi
-    if timer_needs_install tls; then
+    if timer_needs_install tls || timer_needs_remove tls; then
         HOST_TLS_TIMER_PENDING=1
     else
         HOST_TLS_TIMER_PENDING=0

@@ -139,16 +139,17 @@ Use `--health-url URL` to include an application-level HTTP probe; its semantics
 
 Cleanup removes:
 
-- the project's Compose stack, containers, named volumes and network;
+- the project's Compose stack, associated containers, named volumes and network;
 - the project artifact image when it can be removed;
 - the project's staged host nginx config and TLS files, with a pending marker so the host launcher removes the managed `/etc/nginx/conf.d` route and reloads nginx when the command or menu exits;
+- the host backup or TLS timer when no remaining project in the deployment repository needs it, if that timer belongs to the deployment repository;
 - the project deployment state directory;
 - `projects/<project-id>` including its secrets file and lock file `locks/<project-id>.lock.json`;
 - `organisation.toml` when no project directories remain.
 
 The interactive menu exposes the same operation as `Clean up a shop deployment`, requiring the project id to be typed before running `destroy --approve`.
 
-Cleanup is deliberately permissive so a deployment can still be removed when something is missing or broken. It does not read or validate project secrets, does not require valid project configuration, and resolves the project identity from `projects/<id>`, `organisation.toml`, the deployment lock and recorded deployment state in that order of availability. Missing lock or state files are skipped, a missing Compose file falls back to removing the volumes recorded in state and the artifact image, and absent volumes or images are ignored. Secrets are never passed to `docker compose down` during cleanup.
+Cleanup is deliberately permissive so a deployment can still be removed when something is missing or broken. It does not read or validate project secrets, does not require valid project configuration, and resolves the project identity from `projects/<id>`, `organisation.toml`, the deployment lock and recorded deployment state in that order of availability. Missing lock or state files are skipped, a missing Compose file falls back to removing associated containers by Compose project label, the volumes recorded in state and the artifact image, and absent volumes or images are ignored. Secrets are never passed to `docker compose down` during cleanup.
 
 ## Secrets at apply time
 

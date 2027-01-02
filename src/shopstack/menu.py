@@ -312,8 +312,8 @@ class MenuApp:
             self._output("Project deployment resources and configuration have been removed.")
             self._output(
                 "Host nginx route removal is staged but is not active yet. The host "
-                "launcher removes the managed nginx config and reloads nginx only after "
-                "this menu exits."
+                "launcher removes the managed nginx config, reloads nginx and stops "
+                "backup/TLS timers that are no longer needed only after this menu exits."
             )
             if self._confirm(
                 "Exit the menu now so host nginx can remove the route and reload?",

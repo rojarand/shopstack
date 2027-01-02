@@ -376,6 +376,7 @@ def test_menu_cleanup_requires_project_id_and_delegates_destroy(tmp_path: Path) 
     rendered = "\n".join(output)
     assert "WARNING: destructive cleanup." in rendered
     assert "Host nginx route removal is staged" in rendered
+    assert "stops backup/TLS timers that are no longer needed" in rendered
 
 
 def test_menu_cleanup_ignores_missing_secrets(tmp_path: Path) -> None:

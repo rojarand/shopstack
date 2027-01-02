@@ -354,6 +354,44 @@ def _remaining_projects(projects_dir: Path) -> list[Path]:
     ]
 
 
+def _run_cleanup_command(
+    argv: Sequence[str],
+    *,
+    runner: Runner,
+    removed: list[str],
+) -> None:
+    result = runner(argv, dict(os.environ))
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        if argv[:3] == ["docker", "image", "rm"] and "No such image" in detail:
+            return
+        if argv[:3] == ["docker", "volume", "rm"] and "no such volume" in detail.lower():
+            return
+        command = " ".join(argv)
+        raise InfrastructureError(
+            f"cleanup command failed ({command}): {detail or 'command failed'}"
+        )
+    removed.append("command: " + " ".join(argv))
+
+
+def _associated_container_ids(plan: CleanupPlan, *, runner: Runner) -> list[str]:
+    argv = [
+        "docker",
+        "ps",
+        "-aq",
+        "--filter",
+        f"label=com.docker.compose.project={plan.compose_project_name}",
+    ]
+    result = runner(argv, dict(os.environ))
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        command = " ".join(argv)
+        raise InfrastructureError(
+            f"cleanup command failed ({command}): {detail or 'command failed'}"
+        )
+    return sorted({line.strip() for line in result.stdout.splitlines() if line.strip()})
+
+
 def execute_cleanup(
     plan: CleanupPlan,
     *,
@@ -361,19 +399,20 @@ def execute_cleanup(
 ) -> list[str]:
     """Execute a cleanup plan and return human-readable removal records."""
     removed: list[str] = []
-    for argv in cleanup_commands(plan):
-        result = runner(argv, dict(os.environ))
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            if argv[:3] == ["docker", "image", "rm"] and "No such image" in detail:
-                continue
-            if argv[:3] == ["docker", "volume", "rm"] and "no such volume" in detail.lower():
-                continue
-            command = " ".join(argv)
-            raise InfrastructureError(
-                f"cleanup command failed ({command}): {detail or 'command failed'}"
-            )
-        removed.append("command: " + " ".join(argv))
+    commands = cleanup_commands(plan)
+    if plan.compose_file is not None and commands:
+        _run_cleanup_command(commands.pop(0), runner=runner, removed=removed)
+
+    container_ids = _associated_container_ids(plan, runner=runner)
+    if container_ids:
+        _run_cleanup_command(
+            ["docker", "rm", "-f", *container_ids],
+            runner=runner,
+            removed=removed,
+        )
+
+    for argv in commands:
+        _run_cleanup_command(argv, runner=runner, removed=removed)
 
     ingress_root = desired_ingress_dir(plan.state_root)
     conf_dir = ingress_root / "conf.d"
