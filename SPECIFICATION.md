@@ -36,7 +36,7 @@
 - New deployments MAY resolve the latest compatible stable versions according to declared policy.
 - Every deployment MUST record exact resolved versions and image digests where available.
 - A deployment lock MUST include Shopstack revision, application version, PHP, database, installed host web server version, Compose compatibility, container image references/digests, OS/architecture and customisation revision.
-- Restore MUST use the versions recorded in the backup/deployment manifest.
+- Restore MUST use the versions recorded in the deployment lock restored from the selected backup snapshot.
 - Restore MUST NOT silently upgrade components.
 - Upstream application archives MUST be checksum-verified; signature verification SHOULD be used where available.
 
@@ -108,20 +108,20 @@ Initial backup destinations MUST include:
 - Backup scheduling and retention MUST be configurable per project.
 - Database backups MUST be consistent.
 - Required application persistent data and restoration metadata MUST be included.
-- Backup manifests MUST record exact component versions, digests/checksums and restoration requirements.
+- Backups MUST include the deployment lock, configuration and deployment state needed to restore exact component versions without writing a separate manifest file.
 - Backups containing secrets or sensitive data MUST be encrypted.
 - Backup verification MUST be supported.
 - Live deployment backups MUST include a consistent database dump and persistent application data when a deployment is recorded.
 - Scheduled backups MUST run non-interactively from configuration, use each project's declared schedule, timezone and destinations, and avoid duplicate execution for the same schedule slot.
 - Backup failure MUST be reported.
 - A single common backup engine SHOULD support both initial destinations. Restic is the proposed initial candidate, pending validation.
-- Every backup MUST identify the project, snapshot, deployment lock digest, exact component versions and collected datasets required for restoration.
+- Every backup snapshot MUST include the deployment lock and configuration needed to identify the project, exact component versions and collected datasets required for restoration.
 - Project secret files MUST NOT be included in ordinary backup snapshots; the secret material required for recovery MUST be preserved separately in secure encrypted storage.
-- Documentation MUST define a recovery kit containing everything required to restore a project: the backup repository and credentials, encryption material, project secrets, desired configuration and deployment lock, customisation source, backup manifest, and either the immutable application artifact or reproducible build inputs.
+- Documentation MUST define a recovery kit containing everything required to restore a project: the backup repository and credentials, encryption material, project secrets, desired configuration and deployment lock, customisation source, and either the immutable application artifact or reproducible build inputs.
 
 ## 10. Restoration
 
-- Restore MUST verify the selected backup and manifest before modifying infrastructure.
+- Restore MUST verify the selected backup and its restored deployment lock before modifying infrastructure.
 - Restore MUST generate and display a plan.
 - Destructive restore actions MUST require explicit confirmation.
 - Restore MUST use recorded component versions.
@@ -129,7 +129,7 @@ Initial backup destinations MUST include:
 - Restore MUST record provenance.
 - Restore MUST stop if required versions are unavailable or the target platform is incompatible.
 - Restore MUST distinguish non-destructive extraction of backup files to a target folder from destructive recovery of a running deployment.
-- Restore MUST verify that all required restoration artifacts are present before modifying a running deployment, including the database dump, application volume archives, deployment lock and compatibility manifest.
+- Restore MUST verify that all required restoration artifacts are present before modifying a running deployment, including the database dump, application volume archives and deployment lock.
 - Restore MUST validate that the deployment lock recorded in the selected snapshot is compatible with the running deployment and MUST refuse incompatible snapshots rather than silently upgrading or downgrading components.
 - Live recovery MUST stop the application service before replacing persistent application data, restore the database and persistent application volumes, restart the application service and verify application health afterward.
 - Restoration of persistent application data MUST preserve application identity, including the secured PrestaShop admin directory name.
@@ -143,7 +143,7 @@ Initial backup destinations MUST include:
 - Secret files MUST be gitignored and protected by restrictive permissions.
 - Shopstack scaffolding MUST install safe default ignore rules for secret files automatically rather than relying on the operator to create them.
 - External secret providers MAY be added later.
-- Secrets MUST be redacted from logs and excluded from ordinary manifests/state.
+- Secrets MUST be redacted from logs and excluded from ordinary metadata and deployment state.
 - Credentials used for Google Drive, remote Linux backup, DNS APIs and databases MUST be treated as secrets.
 - Remote backup transport MUST be authenticated and encrypted.
 

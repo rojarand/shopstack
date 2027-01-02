@@ -1842,41 +1842,6 @@ class MenuApp:
                 )
                 continue
             break
-        manifest = ""
-        if config is not None:
-            manifest_candidates: list[Path] = []
-            if destination_name is not None:
-                manifest_candidates.append(
-                    self.root
-                    / ".shopstack-state"
-                    / config.organisation_id
-                    / config.project_id
-                    / "backup"
-                    / f"backup-manifest-{destination_name}.json"
-                )
-            manifest_candidates.append(
-                self.root
-                / ".shopstack-state"
-                / config.organisation_id
-                / config.project_id
-                / "backup"
-                / "backup-manifest.json"
-            )
-            candidate = next((path for path in manifest_candidates if path.is_file()), None)
-            if candidate is not None:
-                manifest = str(candidate)
-                self._output("Using backup manifest: " + self._display_workspace_path(candidate))
-            elif recover_live:
-                self._output(
-                    "Cannot recover the running shop without the backup manifest needed to "
-                    "verify version compatibility."
-                )
-                return 0
-            else:
-                self._output(
-                    "No local backup manifest found; restore will continue without "
-                    "version metadata."
-                )
         if recover_live:
             self._output("")
             self._output("WARNING: live shop recovery is destructive.")
@@ -1900,8 +1865,6 @@ class MenuApp:
         else:
             argv.extend(["--repository", repository])
         argv.extend(["--snapshot", snapshot, "--target", str(target_path)])
-        if manifest:
-            argv.extend(["--manifest", manifest])
         if recover_live:
             argv.extend(["--apply", "--approve"])
         if self._run(argv):

@@ -982,9 +982,6 @@ def test_menu_recover_live_shop_asks_confirmation_and_delegates(
     from tests.test_backup import _sftp_backup_config
 
     _sftp_backup_config(tmp_path)
-    manifest = tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "backup-manifest.json"
-    manifest.parent.mkdir(parents=True)
-    manifest.write_text("{}\n", encoding="utf-8")
     calls: list[list[str]] = []
     output: list[str] = []
     input_values = iter(["5", "4", "2", "", "1", "", "y", "10"])
@@ -1035,8 +1032,6 @@ def test_menu_recover_live_shop_asks_confirmation_and_delegates(
             "snap-1",
             "--target",
             str(tmp_path / "restore-shop-snap-1"),
-            "--manifest",
-            str(manifest),
             "--apply",
             "--approve",
         ]

@@ -16,8 +16,7 @@ Configuration and lock files carry explicit `schema_version` values. A version i
 
 - configuration schema version `1`;
 - deployment lock schema version `2` (host nginx version instead of an nginx container image);
-- compatibility catalog schema version `2` (nginx removed from container image catalog);
-- backup manifest schema version `1`.
+- compatibility catalog schema version `2` (nginx removed from container image catalog).
 
 ## Supported environment
 

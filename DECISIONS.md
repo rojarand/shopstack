@@ -154,15 +154,15 @@ This file records durable decisions and their rationale. Superseded decisions sh
 
 **Status:** Accepted
 
-**Decision:** Back up a project's lock, state and configuration through Restic, recording a manifest of exact component versions, lock digest and datasets. Verify the repository before restore, require explicit confirmation for the destructive restore, and restore the exact recorded snapshot without re-resolving versions.
+**Decision:** Back up a project's lock, state and configuration through Restic. Verify the repository before restore, require explicit confirmation for the destructive restore, and restore the exact recorded snapshot without re-resolving versions. The restore compatibility source is the deployment lock and configuration included inside the snapshot; this decision is superseded in part by ADR-025, which removes the separate backup manifest file.
 
-**Rationale:** A manifest with exact versions makes restores auditable and prevents silent upgrades; verification and explicit confirmation keep the destructive restore safe.
+**Rationale:** Verification and explicit confirmation keep the destructive restore safe; exact versions remain auditable through the archived deployment lock, configuration, state and build provenance.
 
 ## ADR-023 - Release and compatibility policy
 
 **Status:** Accepted
 
-**Decision:** Version Shopstack with Semantic Versioning, carry explicit `schema_version` values on configuration, lock, catalog and backup-manifest files, pin the supported Python, Docker and platform environment, and record image digests and a committed dependency lock for reproducibility.
+**Decision:** Version Shopstack with Semantic Versioning, carry explicit `schema_version` values on configuration, lock and catalog files, pin the supported Python, Docker and platform environment, and record image digests and a committed dependency lock for reproducibility.
 
 **Rationale:** Explicit schema versions and a pinned environment make compatibility guarantees auditable and keep restores reproducible across releases.
 

@@ -20,7 +20,7 @@ from shopstack.infrastructure import (
     compose_yaml,
     render_stack,
 )
-from shopstack.state import StateStore, lock_sha256, record_deployment_state, verify_state
+from shopstack.state import StateStore, record_deployment_state, verify_state
 from shopstack.versioning import DeploymentLock, resolve_lock
 from tests.support import TEST_NGINX_VERSION, fixture_catalog, write_config
 
@@ -98,7 +98,7 @@ def test_two_projects_full_lifecycle_without_leakage(tmp_path: Path) -> None:
     loaded, results = _resolve_and_render(tmp_path)
     state_dir = tmp_path / ".shopstack-state"
     store = StateStore(state_dir)
-    manifests = []
+    snapshot_ids = []
 
     for item in loaded:
         config = item.config
@@ -135,24 +135,19 @@ def test_two_projects_full_lifecycle_without_leakage(tmp_path: Path) -> None:
 
         # backup + restore
         engine = _FakeBackupEngine()
-        manifest = BackupService(engine).create(
-            project=state.project,
+        snapshot_id = BackupService(engine).create(
             paths=[str(state_dir / config.organisation_id / config.project_id)],
-            repository="/repo",
-            lock_sha256=lock_sha256(lock),
         )
-        manifests.append(manifest)
+        snapshot_ids.append(snapshot_id)
 
         provenance = RestoreService(engine).restore(
-            manifest.snapshot_id,
+            snapshot_id,
             str(tmp_path / f"restored-{config.project_id}"),
-            manifest=manifest,
             approve=True,
         )
         assert provenance.verified is True
 
-    assert len({manifest.project for manifest in manifests}) == 2
-    assert len({manifest.snapshot_id for manifest in manifests}) == 2
+    assert len(set(snapshot_ids)) == 2
 
 
 def test_duplicate_domain_across_projects_is_rejected(tmp_path: Path) -> None:

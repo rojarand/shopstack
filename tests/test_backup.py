@@ -16,14 +16,10 @@ from shopstack.backup import (
     RestoreError,
     RestoreService,
     SnapshotInfo,
-    build_manifest,
     compose_exec_argv,
     database_dump_command,
     destination_repository_url,
-    load_manifest,
     repository_url,
-    serialize_manifest,
-    write_manifest,
 )
 
 
@@ -58,41 +54,13 @@ def test_repository_url_construction() -> None:
     assert repository_url("google-drive", remote="gdrive", path="backup") == "rclone:gdrive:backup"
 
 
-def test_manifest_round_trip(tmp_path: Path) -> None:
-    manifest = build_manifest(
-        project="org/shop",
-        snapshot_id="snap-1",
-        repository="/tmp/repo",
-        created_at="2026-01-01T00:00:00+00:00",
-        lock_sha256="sha256:" + "a" * 64,
-        config_revision="rev",
-        components={"prestashop": "8.2.0"},
-        datasets=["db", "files"],
-    )
-
-    path = write_manifest(manifest, tmp_path)
-
-    loaded = load_manifest(path)
-    assert loaded == manifest
-    assert serialize_manifest(manifest) == serialize_manifest(loaded)
-
-
 def test_backup_service_create(tmp_path: Path) -> None:
     engine = _FakeEngine()
     service = BackupService(engine)
 
-    manifest = service.create(
-        project="org/shop",
-        paths=["/data"],
-        repository="/tmp/repo",
-        lock_sha256="sha256:" + "a" * 64,
-        components={"prestashop": "8.2.0"},
-        datasets=["db"],
-        created_at="2026-01-01T00:00:00+00:00",
-    )
+    snapshot_id = service.create(paths=["/data"])
 
-    assert manifest.snapshot_id == "snap-1"
-    assert manifest.components == {"prestashop": "8.2.0"}
+    assert snapshot_id == "snap-1"
     assert engine.calls[0] == ("backup", ["/data"], None)
 
 
@@ -347,9 +315,8 @@ required_secrets = ["BACKUP_KEY"]
     captured = capsys.readouterr()
     assert "destination: remote" in captured.out
     assert "backup created: snap-1" in captured.out
-    assert (
-        tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "backup-manifest.json"
-    ).is_file()
+    backup_dir = tmp_path / ".shopstack-state" / "org" / "shop" / "backup"
+    assert not (backup_dir / "backup-manifest.json").exists()
 
 
 def test_cli_scheduled_backup_runs_due_project_once(
@@ -416,9 +383,8 @@ required_secrets = ["BACKUP_KEY"]
     assert main(args) == 0
     captured = capsys.readouterr()
     assert "scheduled backup: org/shop -> remote: snap-scheduled" in captured.out
-    assert (
-        tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "backup-manifest.json"
-    ).is_file()
+    backup_dir = tmp_path / ".shopstack-state" / "org" / "shop" / "backup"
+    assert not (backup_dir / "backup-manifest.json").exists()
     schedule_state = tmp_path / ".shopstack-state" / "org" / "shop" / "backup" / "schedule.json"
     assert "2026-01-01T02:00+00:00" in schedule_state.read_text(encoding="utf-8")
 
@@ -760,8 +726,8 @@ required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
     assert any("sftp:backup@backup.example.test:/srv/backups/shop" in call for call in calls)
     assert any("rclone:gdrive:shopstack/shop" in call for call in calls)
     backup_dir = tmp_path / ".shopstack-state" / "org" / "shop" / "backup"
-    assert (backup_dir / "backup-manifest-remote.json").is_file()
-    assert (backup_dir / "backup-manifest-google-drive.json").is_file()
+    assert not (backup_dir / "backup-manifest-remote.json").exists()
+    assert not (backup_dir / "backup-manifest-google-drive.json").exists()
     captured = capsys.readouterr()
     assert "destination: remote" in captured.out
     assert "destination: google-drive" in captured.out

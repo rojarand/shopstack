@@ -130,7 +130,7 @@ A renewal failure must alert operators while retaining the currently valid certi
 
 ## 7. Backup policy
 
-Destinations, backup collection, manifest content, the recovery kit that must be saved outside the host, and backup/restore commands are documented in [Backup and Restore](BACKUP.md).
+Destinations, backup collection, snapshot contents, the recovery kit that must be saved outside the host, and backup/restore commands are documented in [Backup and Restore](BACKUP.md).
 
 Each project must declare:
 - one or more destinations;
@@ -147,7 +147,7 @@ Use a separate repository per project and preferably separate credentials/permis
 
 A successful upload alone does not prove recoverability. Verification should include:
 - repository integrity checks;
-- snapshot/manifest availability;
+- snapshot availability and deployment lock compatibility;
 - checksums where applicable;
 - periodic test restore to an isolated environment;
 - application and database health checks after restore.
@@ -172,4 +172,4 @@ For a failed deployment or restore:
 
 ## 11. Operational records
 
-Retain deployment and backup manifests, verification results, failure reports and relevant audit events according to a documented retention policy. These records must not contain secret values.
+Retain deployment state, backup verification results, failure reports and relevant audit events according to a documented retention policy. These records must not contain secret values.

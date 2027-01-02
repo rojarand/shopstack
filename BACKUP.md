@@ -12,7 +12,7 @@ Repository URLs are constructed from the destination type and its configured loc
 - `sftp` - `sftp:user@host:/path` using `user`, `host` and `path`.
 - `google-drive` - `rclone:remote:path` using `remote` and `path`.
 
-Project backup destinations are declared in configuration as documented in [Configuration](CONFIGURATION.md#settings-sections). Multiple destinations may be configured, for example both SFTP and Google Drive. For a new project the guided backup setup offers `sftp only`, `google-drive only` or `both`, and initializes each configured destination. For an existing project, `Configure backup storage` shows the current destinations and lets you add or update an SFTP destination, add or update a Google Drive destination, remove a destination, or finish. Existing destinations are preserved when adding another destination, so adding Google Drive to a shop that already uses SFTP does not require re-entering SFTP settings. Removing a destination does not delete remote backup data; removing the last destination disables periodic backups. `shopstack backup create` stores a backup in every configured destination by default when no destination is selected, writing one manifest per destination named `backup-manifest-<destination>.json`. Use `--destination NAME` to store only in one configured destination. If exactly one destination is configured it is used automatically. `--repository URL` remains available as an explicit override for ad hoc backups or before configuration exists. The interactive `Create backup now` flow offers `All configured destinations` as the default choice when multiple destinations exist.
+Project backup destinations are declared in configuration as documented in [Configuration](CONFIGURATION.md#settings-sections). Multiple destinations may be configured, for example both SFTP and Google Drive. For a new project the guided backup setup offers `sftp only`, `google-drive only` or `both`, and initializes each configured destination. For an existing project, `Configure backup storage` shows the current destinations and lets you add or update an SFTP destination, add or update a Google Drive destination, remove a destination, or finish. Existing destinations are preserved when adding another destination, so adding Google Drive to a shop that already uses SFTP does not require re-entering SFTP settings. Removing a destination does not delete remote backup data; removing the last destination disables periodic backups. `shopstack backup create` stores a backup in every configured destination by default when no destination is selected. Use `--destination NAME` to store only in one configured destination. If exactly one destination is configured it is used automatically. `--repository URL` remains available as an explicit override for ad hoc backups or before configuration exists. The interactive `Create backup now` flow offers `All configured destinations` as the default choice when multiple destinations exist.
 
 ## Backup set
 
@@ -23,7 +23,7 @@ When the project has a recorded deployment, `shopstack backup create` also colle
 - a consistent database dump from the `db` service (`mariadb-dump`, `mysqldump` or `pg_dump`);
 - compressed archives of each recorded persistent application volume target.
 
-The collected database dump and application archives are staged under the project's backup staging directory, included in the snapshot, and removed from the local staging directory after the backup completes. The manifest records datasets `config`, `lock`, `state`, and for live deployments `database` and `application-data`.
+The collected database dump and application archives are staged under the project's backup staging directory, included in the snapshot, and removed from the local staging directory after the backup completes. The datasets are `config`, `lock`, `state`, and for live deployments `database` and `application-data`.
 
 ## Commands
 
@@ -183,13 +183,13 @@ Set the resulting value as `GOOGLE_DRIVE_CREDENTIALS` in `projects/<project-id>/
 ./bin/shopstack backup run-scheduled /path/to/deployment-repo
 ```
 
-The command tracks the last successful cron slot per project in the project state directory so repeated timer runs in the same window do not duplicate snapshots. With one configured destination the manifest is `backup-manifest.json`; with multiple destinations each destination has `backup-manifest-<destination>.json`.
+The command tracks the last successful cron slot per project in the project state directory so repeated timer runs in the same window do not duplicate snapshots. Each configured destination receives its own Restic snapshot.
 
 The host launcher installs and updates a host schedule that runs the check every five minutes automatically whenever any project in the deployment repository has backups enabled, and stops and removes it when no remaining project needs it; no manual timer command is required. The underlying installer (`scripts/install-backup-timer.sh`) installs a systemd timer when systemd is available and otherwise writes `/etc/cron.d/shopstack-backup`; `scripts/remove-host-timer.sh` stops and removes it when no remaining project needs it. The timer runs as the deployment repository owner after the host has been bootstrapped, invokes the command above with `SHOPSTACK_SKIP_BUILD=1` so scheduled runs reuse the pinned runtime image, and is re-installed automatically if missing, disabled, inactive or pointing at a different deployment repository. `--force` runs all backup-enabled projects immediately regardless of their schedule; `--now` overrides the current time for testing.
 
-## Manifest
+## Backup contents and metadata
 
-Each backup records a manifest with the project identity, snapshot ID, lock SHA-256, configuration revision, and the exact resolved component versions (application, PHP, database, web). With one destination the manifest is `backup-manifest.json`; with multiple destinations each destination has `backup-manifest-<destination>.json`. Manifests are stored in the project state directory and are used to plan restores.
+Shopstack does not write a separate backup manifest file. Each Restic snapshot contains the deployment lock, configuration, deployment state, build provenance and, for live deployments, the staged database dump and application volume archives. Restore reads the deployment lock and configuration directly from the selected snapshot, so there is no separate per-snapshot metadata file to preserve or mismatch. Legacy `backup-manifest*.json` files from older releases are ignored.
 
 ## Recovery kit
 
@@ -200,9 +200,8 @@ A snapshot alone is not sufficient for recovery. Preserve these items outside th
 3. **Project secret file** - `projects/<project-id>/secrets.env`, containing the database and administrator passwords and other declared secrets. Keep it mode `0600`, off Git, and in encrypted or offline secure storage.
 4. **Desired deployment state** - the deployment repository configuration (`organisation.toml`, optional `global.toml`, `projects/<project-id>/project.toml`) and deployment locks (`locks/<project-id>.lock.json`). Prefer a pushed Git remote; secrets remain outside Git.
 5. **Customisation source** - the per-project customisation repository if the shop uses one, including its committed baseline metadata and patches.
-6. **Backup manifest** - a copy per snapshot. `backup-manifest.json` is overwritten by newer manual backups, so save a copy named for the snapshot when it matters.
-7. **Artifact image or rebuild inputs** - the immutable `shopstack-app-<organisation>-<project>:<version>` image, or the preserved lock, customisation source and network access needed to rebuild it.
-8. **Optional host ingress state** - TLS certificate material is included in the project state backup. Host nginx staged configuration can be regenerated by applying the preserved configuration and lock, or copied from `.shopstack-state/host-nginx` if exact host state is desired.
+6. **Artifact image or rebuild inputs** - the immutable `shopstack-app-<organisation>-<project>:<version>` image, or the preserved lock, customisation source and network access needed to rebuild it.
+7. **Optional host ingress state** - TLS certificate material is included in the project state backup. Host nginx staged configuration can be regenerated by applying the preserved configuration and lock, or copied from `.shopstack-state/host-nginx` if exact host state is desired.
 
 Example commands for saving the local project files:
 
@@ -211,12 +210,6 @@ Example commands for saving the local project files:
 install -d -m 700 /path/to/secure-recovery/<project-id>
 install -m 600 projects/<project-id>/secrets.env \
   /path/to/secure-recovery/<project-id>/secrets.env
-
-# Save a manifest copy tied to this snapshot id.
-install -d -m 700 /path/to/secure-recovery/<project-id>/manifests
-install -m 600 \
-  .shopstack-state/<organisation-id>/<project-id>/backup/backup-manifest.json \
-  /path/to/secure-recovery/<project-id>/manifests/backup-manifest-<snapshot-id>.json
 
 # Optional: preserve the immutable application image for offline rebuilds.
 docker save shopstack-app-<organisation-id>-<project-id>:<version> \
@@ -229,7 +222,7 @@ Before relying on a backup, verify it and perform a non-destructive restore dril
 
 ## Restore
 
-When restoring from the interactive menu, Shopstack first asks whether to save the backup files to a folder or recover the running shop. It lists the snapshots available in the selected repository with their ids, timestamps and hostnames, and lets you select one by number or id. If snapshots cannot be listed automatically, run `shopstack backup snapshots` to obtain the snapshot id. The restore target prompt explains that the backup contents are written to a new folder; for a file-only restore that folder is the final output and the running shop is not changed; for live recovery it is a safety copy made before replacing live data. The menu suggests a `restore-<project>-<snapshot-prefix>` folder inside the deployment directory, rejects non-empty or out-of-workspace folders, uses the local backup manifest automatically when present, and reports where restored files were written.
+When restoring from the interactive menu, Shopstack first asks whether to save the backup files to a folder or recover the running shop. It lists the snapshots available in the selected repository with their ids, timestamps and hostnames, and lets you select one by number or id. If snapshots cannot be listed automatically, run `shopstack backup snapshots` to obtain the snapshot id. The restore target prompt explains that the backup contents are written to a new folder; for a file-only restore that folder is the final output and the running shop is not changed; for live recovery it is a safety copy made before replacing live data. The menu suggests a `restore-<project>-<snapshot-prefix>` folder inside the deployment directory, rejects non-empty or out-of-workspace folders, and reports where restored files were written.
 
 Restore is guarded:
 
@@ -237,7 +230,7 @@ Restore is guarded:
 2. a plan is displayed with the snapshot, target and exact recorded component versions;
 3. destructive restore requires explicit confirmation (`--approve` or an interactive prompt);
 4. the exact snapshot is restored without re-resolving versions;
-5. live recovery requires the backup manifest for project identity and compatibility fallback, verifies the deployment lock restored inside the selected snapshot against the running deployment lock, displays a live recovery plan and requires explicit destructive confirmation.
+5. live recovery verifies the deployment lock restored inside the selected snapshot against the running deployment lock, displays a live recovery plan and requires explicit destructive confirmation.
 
 The restored tree contains configuration, lock, state and (when captured from a live deployment) the staged database dump and application volume archives under the state directory's `backup/staging` path.
 
@@ -247,7 +240,6 @@ The restored tree contains configuration, lock, state and (when captured from a 
   --destination remote-sftp \
   --snapshot <snapshot-id> \
   --target /tmp/restored \
-  --manifest .shopstack-state/example-org/example-shop/backup/backup-manifest.json \
   --approve
 
 # Also replace the running deployment's database and application volume data.
@@ -255,7 +247,6 @@ The restored tree contains configuration, lock, state and (when captured from a 
   --destination remote-sftp \
   --snapshot <snapshot-id> \
   --target /tmp/restored \
-  --manifest .shopstack-state/example-org/example-shop/backup/backup-manifest.json \
   --approve --apply
 
 # Explicit repository override works the same way as backup snapshots and verify.
@@ -263,7 +254,7 @@ The restored tree contains configuration, lock, state and (when captured from a 
   --snapshot <snapshot-id> --target /tmp/restored --approve
 ```
 
-Live recovery (`--apply`) uses the recorded deployment state and Compose file. It stops the application service, starts the database service if needed, replaces the database contents from `database.sql`/`database.dump`, replaces each recorded PrestaShop application volume from its archive, and restarts the application service. Compatibility is checked against the lock file restored inside the selected snapshot, falling back to the manifest lock when the snapshot has no lock file, so older snapshots can be recovered when their deployment lock still matches the running deployment. Missing manifest, project mismatch, restored-lock mismatch, missing capture files or missing deployment state all fail safely before live data is changed.
+Live recovery (`--apply`) uses the recorded deployment state and Compose file. It stops the application service, starts the database service if needed, replaces the database contents from `database.sql`/`database.dump`, replaces each recorded PrestaShop application volume from its archive, and recreates and starts the application service so the restored persisted admin directory name is applied to the fresh application filesystem. Compatibility is checked against the deployment lock restored inside the selected snapshot, so older snapshots can be recovered when their deployment lock still matches the running deployment. Missing restored lock, restored-lock mismatch, missing capture files or missing deployment state all fail safely before live data is changed.
 
 ## Restic and rclone
 

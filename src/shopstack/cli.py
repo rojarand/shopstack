@@ -26,7 +26,6 @@ from shopstack.application import (
 )
 from shopstack.backup import (
     BackupError,
-    BackupManifest,
     BackupService,
     LiveDataCollector,
     LiveRecoveryService,
@@ -37,9 +36,7 @@ from shopstack.backup import (
     RestoreService,
     build_recovery_plan,
     destination_repository_url,
-    load_manifest,
     project_backup_engine,
-    serialize_manifest,
 )
 from shopstack.cleanup import (
     CleanupPlan,
@@ -719,7 +716,6 @@ def build_parser() -> argparse.ArgumentParser:
     restore_parser.add_argument(
         "--target", required=True, type=Path, help="Restore target directory."
     )
-    restore_parser.add_argument("--manifest", type=Path, help="Backup manifest path.")
     restore_parser.add_argument("--restic-bin", default="restic", help="Restic binary path.")
     restore_parser.add_argument(
         "--approve", action="store_true", help="Confirm the destructive restore."
@@ -1868,33 +1864,11 @@ def _create_backup_snapshot(
     lock_path: Path,
     state_dir: Path,
     repository: str,
-    manifest_filename: str,
-    datasets: list[str],
-) -> tuple[BackupManifest, Path]:
-    project = f"{configuration.organisation_id}/{configuration.project_id}"
-    components = {
-        "application": (
-            f"{lock.components.application.type} {lock.components.application.version}"
-        ),
-        "php": lock.components.php.version,
-        "database": (f"{lock.components.database.engine} {lock.components.database.version}"),
-        "web": f"{lock.components.web.server} {lock.components.web.version}",
-    }
+) -> str:
     with _project_backup_engine(args, repository, loaded) as engine:
-        manifest = BackupService(engine).create(
-            project=project,
+        return BackupService(engine).create(
             paths=_backup_paths(args, configuration, lock_path, state_dir),
-            repository=repository,
-            lock_sha256=lock_sha256(lock),
-            config_revision=_detect_config_revision(args.root),
-            components=components,
-            datasets=datasets,
         )
-    manifest_dir = state_dir / "backup"
-    manifest_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path = manifest_dir / manifest_filename
-    manifest_path.write_text(serialize_manifest(manifest), encoding="utf-8")
-    return manifest, manifest_path
 
 
 def _scheduled_moment(now_value: str | None, configuration: ResolvedConfiguration) -> datetime:
@@ -1994,15 +1968,10 @@ def _run_backup_scheduled(args: argparse.Namespace) -> int:
                 raise VersioningError("lock does not match the selected project")
             destinations = backup_settings.destinations
             all_ok = True
-            with _backup_live_data(args, item, configuration, lock, state_dir) as datasets:
+            with _backup_live_data(args, item, configuration, lock, state_dir):
                 for destination in destinations:
-                    manifest_filename = (
-                        "backup-manifest.json"
-                        if len(destinations) == 1
-                        else f"backup-manifest-{destination.name}.json"
-                    )
                     try:
-                        manifest, _manifest_path = _create_backup_snapshot(
+                        snapshot_id = _create_backup_snapshot(
                             args,
                             item,
                             configuration,
@@ -2010,13 +1979,11 @@ def _run_backup_scheduled(args: argparse.Namespace) -> int:
                             lock_path,
                             state_dir,
                             destination_repository_url(destination),
-                            manifest_filename,
-                            datasets,
                         )
                         print(
                             f"scheduled backup: {configuration.organisation_id}/"
                             f"{configuration.project_id} -> {destination.name}: "
-                            f"{manifest.snapshot_id}"
+                            f"{snapshot_id}"
                         )
                     except _CLI_ERRORS as exc:
                         _print_error(exc)
@@ -2063,17 +2030,12 @@ def _run_backup(args: argparse.Namespace) -> int:
             raise VersioningError("lock does not match the selected project")
 
         state_dir = _state_dir(args) / configuration.organisation_id / configuration.project_id
-        created: list[tuple[str | None, BackupManifest, Path]] = []
+        created: list[tuple[str | None, str]] = []
         status = 0
         with _backup_live_data(args, loaded, configuration, lock, state_dir) as datasets:
             for repository, destination_name in destinations:
-                manifest_filename = (
-                    "backup-manifest.json"
-                    if len(destinations) == 1
-                    else f"backup-manifest-{destination_name or 'repository'}.json"
-                )
                 try:
-                    manifest, manifest_path = _create_backup_snapshot(
+                    snapshot_id = _create_backup_snapshot(
                         args,
                         loaded,
                         configuration,
@@ -2081,34 +2043,28 @@ def _run_backup(args: argparse.Namespace) -> int:
                         args.lock,
                         state_dir,
                         repository,
-                        manifest_filename,
-                        datasets,
                     )
                 except _CLI_ERRORS as exc:
                     _print_error(exc)
                     status = 1
                     continue
-                created.append((destination_name, manifest, manifest_path))
+                created.append((destination_name, snapshot_id))
     except _CLI_ERRORS as exc:
         _print_error(exc)
         return 1
 
-    for destination_name, manifest, manifest_path in created:
+    for destination_name, snapshot_id in created:
         if destination_name is not None:
             print(f"destination: {destination_name}")
-        print(f"backup created: {manifest.snapshot_id}")
-        print(f"datasets: {', '.join(manifest.datasets)}")
-        print(f"manifest recorded: {manifest_path}")
+        print(f"backup created: {snapshot_id}")
+        print(f"datasets: {', '.join(datasets)}")
     return status
 
 
 def _print_restore_plan(plan: RestorePlan) -> None:
     print("restore plan:")
     print(f"  snapshot: {plan.snapshot_id} ({plan.snapshot_time})")
-    print(f"  project: {plan.project}")
     print(f"  target: {plan.target}")
-    for key, value in sorted(plan.components.items()):
-        print(f"  component {key}: {value}")
     print(f"  destructive: {'yes' if plan.destructive else 'no'}")
 
 
@@ -2154,18 +2110,11 @@ def _interactive_recovery_confirm() -> Callable[[RecoveryPlan], bool] | None:
 
 def _apply_live_recovery(
     args: argparse.Namespace,
-    manifest: BackupManifest | None,
     restored_target: Path,
 ) -> RecoveryPlan:
-    if manifest is None:
-        raise RestoreError(
-            "--apply requires --manifest to verify the backup matches the running deployment"
-        )
     loaded = _load_single(args.root, args.project_id)
     configuration = loaded.config
     project = f"{configuration.organisation_id}/{configuration.project_id}"
-    if manifest.project != project:
-        raise RestoreError(f"backup manifest belongs to '{manifest.project}', not '{project}'")
     lock_path = Path(args.root) / "locks" / f"{configuration.project_id}.lock.json"
     if not lock_path.is_file():
         raise RestoreError(f"deployment lock is missing: {lock_path}")
@@ -2179,15 +2128,14 @@ def _apply_live_recovery(
         except VersioningError as exc:
             raise RestoreError(f"restored snapshot lock is invalid: {exc}") from exc
         restored_lock_sha = lock_sha256(restored_lock)
-    if restored_lock_sha is not None:
-        if restored_lock_sha != current_lock_sha:
-            raise RestoreError(
-                "snapshot lock does not match the running deployment lock; "
-                "refusing to restore data across versions"
-            )
-    elif manifest.lock_sha256 != current_lock_sha:
+    if restored_lock_sha is None:
         raise RestoreError(
-            "backup lock does not match the running deployment lock; "
+            "restored snapshot does not contain a deployment lock; "
+            "cannot verify version compatibility"
+        )
+    if restored_lock_sha != current_lock_sha:
+        raise RestoreError(
+            "snapshot lock does not match the running deployment lock; "
             "refusing to restore data across versions"
         )
     store = StateStore(_state_dir(args))
@@ -2233,27 +2181,19 @@ def _run_restore(args: argparse.Namespace) -> int:
     try:
         with _resolved_backup_engine(args) as (engine, _destination_name):
             service = RestoreService(engine)
-            manifest = load_manifest(Path(args.manifest)) if args.manifest else None
-            if args.apply and manifest is None:
-                raise RestoreError(
-                    "--apply requires --manifest to verify the backup matches the "
-                    "running deployment"
-                )
-            plan = service.plan(args.snapshot, str(args.target), manifest=manifest)
+            plan = service.plan(args.snapshot, str(args.target))
             _print_restore_plan(plan)
             if args.apply:
                 print("  apply to running shop: yes (database and application volumes)")
             provenance = service.restore(
                 args.snapshot,
                 str(args.target),
-                manifest=manifest,
                 approve=args.approve,
                 confirm=_interactive_restore_confirm(),
             )
             if args.apply:
                 recovery_plan = _apply_live_recovery(
                     args,
-                    manifest,
                     Path(provenance.target),
                 )
     except _CLI_ERRORS as exc:

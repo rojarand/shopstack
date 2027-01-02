@@ -10,14 +10,7 @@ from shopstack.backup.live import (
     database_dump_command,
     database_restore_command,
 )
-from shopstack.backup.manifest import (
-    build_manifest,
-    load_manifest,
-    serialize_manifest,
-    write_manifest,
-)
 from shopstack.backup.models import (
-    BackupManifest,
     DestinationType,
     RecoveryPlan,
     RestorePlan,
@@ -46,7 +39,6 @@ from shopstack.backup.sftp import (
 __all__ = [
     "BackupEngine",
     "BackupError",
-    "BackupManifest",
     "BackupService",
     "DestinationType",
     "LiveDataCollector",
@@ -62,7 +54,6 @@ __all__ = [
     "VerifyError",
     "VolumeRestoreItem",
     "archive_filename",
-    "build_manifest",
     "build_recovery_plan",
     "compose_exec_argv",
     "database_dump_command",
@@ -70,14 +61,11 @@ __all__ = [
     "decode_rclone_config",
     "decode_sftp_private_key",
     "destination_repository_url",
-    "load_manifest",
     "materialize_sftp_private_key",
     "project_backup_engine",
     "rclone_config_material",
     "repository_url",
     "restic_password",
     "secret_value",
-    "serialize_manifest",
     "sftp_key_material",
-    "write_manifest",
 ]

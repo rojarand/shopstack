@@ -150,7 +150,7 @@ def build_recovery_plan(
 
 @dataclass(frozen=True)
 class LiveRecoveryService:
-    """Stops the app, restores database and volumes, then restarts the app."""
+    """Stops the app, restores database and volumes, then recreates the app."""
 
     compose_file: Path
     project_name: str
@@ -236,6 +236,6 @@ class LiveRecoveryService:
                 action=f"cannot restore application volume {item.target}",
             )
         self._run(
-            self._compose_argv("up", "-d", "app"),
+            self._compose_argv("up", "-d", "--force-recreate", "app"),
             action="cannot restart application service",
         )

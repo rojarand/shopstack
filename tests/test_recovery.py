@@ -13,14 +13,12 @@ from shopstack.backup import (
     RestoreError,
     VolumeRestoreItem,
     archive_filename,
-    build_manifest,
     build_recovery_plan,
     database_restore_command,
-    write_manifest,
 )
 from shopstack.backup.recovery import InputSource
 from shopstack.cli import main
-from shopstack.state import DeploymentState, RecordedService, StateStore, lock_sha256
+from shopstack.state import DeploymentState, RecordedService, StateStore
 from shopstack.versioning import resolve_lock, write_lock
 from tests.support import TEST_NGINX_VERSION, fixture_catalog, write_config
 
@@ -184,10 +182,10 @@ def test_live_recovery_service_restores_database_and_volumes(tmp_path: Path) -> 
     assert calls[3][0][:4] == ["docker", "run", "--rm", "-i"]
     assert "org-shop_shopstack-shop-app-var-data:/restore" in calls[3][0]
     assert calls[3][1] == archive
-    assert calls[4][0][-3:] == ["up", "-d", "app"]
+    assert calls[4][0][-4:] == ["up", "-d", "--force-recreate", "app"]
 
 
-def test_cli_restore_apply_uses_manifest_and_live_recovery(
+def test_cli_restore_apply_uses_snapshot_lock_and_live_recovery(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -211,19 +209,6 @@ def test_cli_restore_apply_uses_manifest_and_live_recovery(
         "shop",
         _state(root),
         "services: {}\n",
-    )
-    manifest = build_manifest(
-        project="org/shop",
-        snapshot_id="newer-snapshot",
-        repository="/tmp/repo",
-        created_at="2026-01-01T00:00:00+00:00",
-        lock_sha256=lock_sha256(lock),
-        config_revision="rev",
-        datasets=["database", "application-data"],
-    )
-    manifest_path = write_manifest(
-        manifest,
-        root / ".shopstack-state" / "org" / "shop" / "backup",
     )
     target = tmp_path / "restored"
     restored_locks = target / "locks"
@@ -287,8 +272,6 @@ def test_cli_restore_apply_uses_manifest_and_live_recovery(
                 "snap-1",
                 "--target",
                 str(target),
-                "--manifest",
-                str(manifest_path),
                 "--approve",
                 "--apply",
                 "--restic-bin",
@@ -309,3 +292,71 @@ def test_cli_restore_apply_uses_manifest_and_live_recovery(
         "org-shop_shopstack-shop-app-config-data",
         "org-shop_shopstack-shop-app-var-data",
     ]
+
+
+def test_cli_restore_apply_requires_restored_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_config(tmp_path)
+    root = tmp_path
+    from shopstack.config import load_configuration
+
+    config = load_configuration(root, project_id="shop")[0].config
+    lock = resolve_lock(
+        config,
+        fixture_catalog(),
+        platform="linux/amd64",
+        shopstack_version="0.1.0",
+        shopstack_revision="rev",
+        installed_web_server_version=TEST_NGINX_VERSION,
+    )
+    write_lock(lock, root / "locks" / "shop.lock.json")
+    StateStore(root / ".shopstack-state").save(
+        "org",
+        "shop",
+        _state(root),
+        "services: {}\n",
+    )
+    target = tmp_path / "restored"
+    staging = target / ".shopstack-state" / "org" / "shop" / "backup" / "staging"
+    restic = tmp_path / "fake-restic"
+    restic.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        '  *" snapshots --json"*) printf \'[{"id":"snap-1","time":"t","hostname":"h"}]\' ;;\n'
+        '  *" check --read-data"*) exit 0 ;;\n'
+        '  *" restore "*)\n'
+        f"    mkdir -p {shlex.quote(str(staging))}\n"
+        f"    printf SQL > {shlex.quote(str(staging / 'database.sql'))}\n"
+        f"    printf restored > {shlex.quote(str(target / 'marker'))}\n"
+        "    ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    restic.chmod(0o755)
+
+    assert (
+        main(
+            [
+                "restore",
+                str(root),
+                "--project",
+                "shop",
+                "--repository",
+                "/tmp/repo",
+                "--snapshot",
+                "snap-1",
+                "--target",
+                str(target),
+                "--approve",
+                "--apply",
+                "--restic-bin",
+                str(restic),
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert "restored snapshot does not contain a deployment lock" in captured.err

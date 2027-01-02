@@ -112,7 +112,7 @@ New deployments may resolve the latest compatible stable versions according to e
 
 The lock file is generated deployment state, not a substitute for desired configuration. It must be committed or otherwise retained according to the deployment repository's declared policy, so the exact deployed inputs are auditable.
 
-Restoration uses the versions and digests recorded in the backup manifest and deployment state. It must not silently resolve newer versions.
+Restoration uses the versions and digests recorded in the deployment lock restored from the selected backup snapshot and deployment state. It must not silently resolve newer versions.
 
 ## 7. Application integrations and build pipeline
 
@@ -215,7 +215,7 @@ A backup set may include:
 - database-consistent dumps or database-native consistent snapshots;
 - application persistent files and uploads;
 - project configuration required for restoration;
-- deployment lock and state manifest;
+- deployment lock and deployment state;
 - application artifact references or reproducible build inputs;
 - explicitly selected service data.
 
@@ -230,14 +230,14 @@ Backup policy is configurable per project and destination:
 - verification frequency;
 - alerting on failure.
 
-The backup manifest records project identity, creation time, source deployment, exact component versions/digests, schema and backup format versions, included datasets, checksums and restoration requirements. It must not contain secret values.
+Each backup snapshot contains the deployment lock, configuration, deployment state and build provenance that record project identity, exact component versions/digests, included datasets and restoration requirements. Shopstack does not write a separate backup manifest file; restore reads compatibility metadata directly from the selected snapshot. Backup contents must not contain secret values.
 
 ## 12. Restore and disaster recovery
 
 Restore is a distinct, guarded operation. It must:
 
 1. identify and verify the selected backup;
-2. read its manifest and exact deployment lock;
+2. read the exact deployment lock and configuration included in the snapshot;
 3. validate target platform compatibility and required secrets/credentials;
 4. produce a restore plan;
 5. clearly show destructive effects and target resources;
@@ -257,7 +257,7 @@ Initial support:
 - environment variables;
 - future external secret providers.
 
-Secret files are excluded through `.gitignore` and protected by restrictive filesystem permissions. Secrets must not appear in logs, plans, generated documentation, ordinary manifests or deployment state. Where a secret must be backed up, it is included only within an encrypted backup workflow.
+Secret files are excluded through `.gitignore` and protected by restrictive filesystem permissions. Secrets must not appear in logs, plans, generated documentation, ordinary metadata or deployment state. Where a secret must be backed up, it is included only within an encrypted backup workflow.
 
 Secret references should be explicit and typed. The framework should fail early when required secrets are missing, without printing their values.
 
@@ -342,7 +342,7 @@ Tests should cover:
 - application artifact provenance;
 - customisation capture classification;
 - patch application and conflict handling;
-- backup manifest and restore compatibility;
+- snapshot deployment lock and restore compatibility;
 - secret redaction;
 - certificate renewal/deployment behaviour;
 - integration tests using disposable Docker Compose environments.

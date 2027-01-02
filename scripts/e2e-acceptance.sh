@@ -172,13 +172,13 @@ BACKUP_ROOT=/workspace
 BACKUP_REPO=/workspace/e2e-backup-repo
 "$REPO_ROOT/bin/shopstack" backup init "$BACKUP_ROOT" \
     --project e2e-shop --repository "$BACKUP_REPO"
-"$REPO_ROOT/bin/shopstack" backup create "$BACKUP_ROOT" \
+BACKUP_OUTPUT=$("$REPO_ROOT/bin/shopstack" backup create "$BACKUP_ROOT" \
     --project e2e-shop --lock /workspace/locks/e2e-shop.lock.json \
-    --repository "$BACKUP_REPO"
-MANIFEST="$WORK/.shopstack-state/e2e-org/e2e-shop/backup/backup-manifest.json"
-SNAPSHOT_ID=$(sed -n 's/.*"snapshot_id": "\([^"]*\)".*/\1/p' "$MANIFEST" | head -n 1)
+    --repository "$BACKUP_REPO")
+printf '%s\n' "$BACKUP_OUTPUT"
+SNAPSHOT_ID=$(printf '%s\n' "$BACKUP_OUTPUT" | sed -n 's/^backup created: //p' | head -n 1)
 if [ -z "$SNAPSHOT_ID" ]; then
-    echo "error: backup manifest does not contain a snapshot id" >&2
+    echo "error: backup create did not report a snapshot id" >&2
     exit 1
 fi
 SNAPSHOTS=$("$REPO_ROOT/bin/shopstack" backup snapshots "$BACKUP_ROOT" \
@@ -190,7 +190,6 @@ printf '%s\n' "$SNAPSHOTS" | grep -q "$SNAPSHOT_ID"
 "$REPO_ROOT/bin/shopstack" restore "$BACKUP_ROOT" \
     --project e2e-shop --repository "$BACKUP_REPO" \
     --snapshot "$SNAPSHOT_ID" --target /workspace/e2e-restored \
-    --manifest /workspace/.shopstack-state/e2e-org/e2e-shop/backup/backup-manifest.json \
     --approve
 if ! find "$WORK/e2e-restored" -path '*/projects/e2e-shop/project.toml' | grep -q .; then
     echo "error: restored tree does not contain the project configuration" >&2
