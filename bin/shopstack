@@ -223,6 +223,8 @@ run_cli() {
             -e SHOPSTACK_HOST_GID="$HOST_GID" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
             -e SHOPSTACK_HOST_FRAMEWORK_ROOT="$REPO_ROOT" \
+            -e SHOPSTACK_HOST_BACKUP_TIMER_PENDING="${HOST_BACKUP_TIMER_PENDING:-0}" \
+            -e SHOPSTACK_HOST_TLS_TIMER_PENDING="${HOST_TLS_TIMER_PENDING:-0}" \
             $ENV_FLAGS \
             shopstack:0.1.0 \
             "$@"
@@ -243,6 +245,8 @@ run_cli() {
             -e SHOPSTACK_HOST_GID="$HOST_GID" \
             -e SHOPSTACK_HOST_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
             -e SHOPSTACK_HOST_FRAMEWORK_ROOT="$REPO_ROOT" \
+            -e SHOPSTACK_HOST_BACKUP_TIMER_PENDING="${HOST_BACKUP_TIMER_PENDING:-0}" \
+            -e SHOPSTACK_HOST_TLS_TIMER_PENDING="${HOST_TLS_TIMER_PENDING:-0}" \
             $ENV_FLAGS \
             shopstack:0.1.0 \
             "$@"
@@ -264,7 +268,111 @@ needs_nginx_sync() {
     return 1
 }
 
+sudo_run() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+        return $?
+    fi
+    if ! sudo -n true 2>/dev/null; then
+        echo "Shopstack needs administrator access for host nginx and scheduled backup/TLS timers." >&2
+        echo "Enter your sudo password to continue." >&2
+    fi
+    sudo "$@"
+}
+
+project_has_enabled_setting() {
+    section=$1
+    for project_file in "$WORKSPACE_ROOT"/projects/*/project.toml; do
+        [ -f "$project_file" ] || continue
+        if awk -v section="[settings.$section]" '
+            /^[[:space:]]*\[/ {
+                line = $0
+                sub(/[[:space:]]*#.*$/, "", line)
+                sub(/[[:space:]]+$/, "", line)
+                sub(/^[[:space:]]+/, "", line)
+                inside = (line == section)
+                next
+            }
+            inside && /^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true([[:space:]]*#.*)?$/ {
+                found = 1
+                exit
+            }
+            END { exit(found ? 0 : 1) }
+        ' "$project_file"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+timer_needs_install() {
+    kind=$1
+    case "$kind" in
+        backup)
+            project_has_enabled_setting backup || return 1
+            service_name=shopstack-backup-scheduled.service
+            timer_name=shopstack-backup-scheduled.timer
+            cron_file=/etc/cron.d/shopstack-backup
+            ;;
+        tls)
+            project_has_enabled_setting tls || return 1
+            service_name=shopstack-tls-renew.service
+            timer_name=shopstack-tls-renew.timer
+            cron_file=/etc/cron.d/shopstack-tls-renew
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    if command -v systemctl >/dev/null 2>&1; then
+        service_path="/etc/systemd/system/$service_name"
+        timer_path="/etc/systemd/system/$timer_name"
+        [ -f "$service_path" ] && [ -f "$timer_path" ] || return 0
+        grep -Fq "WorkingDirectory=$WORKSPACE_ROOT" "$service_path" 2>/dev/null || return 0
+        systemctl is-enabled --quiet "$timer_name" 2>/dev/null || return 0
+        systemctl is-active --quiet "$timer_name" 2>/dev/null || return 0
+        return 1
+    fi
+    if [ -f "$cron_file" ] && grep -Fq "$WORKSPACE_ROOT" "$cron_file" 2>/dev/null; then
+        return 1
+    fi
+    return 0
+}
+
+install_host_timer_script() {
+    kind=$1
+    if [ "$kind" = "backup" ]; then
+        script="$REPO_ROOT/scripts/install-backup-timer.sh"
+    else
+        script="$REPO_ROOT/scripts/install-tls-timer.sh"
+    fi
+    log "installing host $kind timer for $WORKSPACE_ROOT"
+    sudo_run "$script" "$WORKSPACE_ROOT" || return 1
+    return 0
+}
+
+ensure_host_timers() {
+    for kind in backup tls; do
+        if timer_needs_install "$kind"; then
+            if ! install_host_timer_script "$kind"; then
+                echo "warning: could not install the Shopstack $kind host timer; ensure the launcher has sudo access." >&2
+                log "failed to install host $kind timer"
+            fi
+        fi
+    done
+}
+
 while :; do
+    if timer_needs_install backup; then
+        HOST_BACKUP_TIMER_PENDING=1
+    else
+        HOST_BACKUP_TIMER_PENDING=0
+    fi
+    if timer_needs_install tls; then
+        HOST_TLS_TIMER_PENDING=1
+    else
+        HOST_TLS_TIMER_PENDING=0
+    fi
     log "running shopstack $*"
     log_resources
     set +e
@@ -277,17 +385,14 @@ while :; do
     if [ "$STATUS" -eq 42 ]; then
         if needs_nginx_sync; then
             log "synchronizing host nginx configuration"
-            if [ "$(id -u)" -eq 0 ]; then
-                "$NGINX_SYNC" "$WORKSPACE_ROOT"
-            else
-                sudo "$NGINX_SYNC" "$WORKSPACE_ROOT"
-            fi
+            sudo_run "$NGINX_SYNC" "$WORKSPACE_ROOT"
             STATUS=$?
             log "host nginx synchronization finished with status $STATUS"
         else
             STATUS=0
         fi
         if [ "$STATUS" -eq 0 ]; then
+            ensure_host_timers
             echo "Host synchronization complete; continuing guided setup." >&2
             set -- menu
             continue
@@ -297,13 +402,12 @@ while :; do
 
     if [ "$STATUS" -eq 0 ] && needs_nginx_sync; then
         log "synchronizing host nginx configuration"
-        if [ "$(id -u)" -eq 0 ]; then
-            "$NGINX_SYNC" "$WORKSPACE_ROOT"
-        else
-            sudo "$NGINX_SYNC" "$WORKSPACE_ROOT"
-        fi
+        sudo_run "$NGINX_SYNC" "$WORKSPACE_ROOT"
         STATUS=$?
         log "host nginx synchronization finished with status $STATUS"
+    fi
+    if [ "$STATUS" -eq 0 ]; then
+        ensure_host_timers
     fi
     break
 done

@@ -54,6 +54,8 @@ class MenuApp:
         self._host_workspace_root = os.environ.get("SHOPSTACK_HOST_WORKSPACE_ROOT")
         self._active_config: ResolvedConfiguration | None = None
         self._host_sync_pending = False
+        self._backup_timer_pending = os.environ.get("SHOPSTACK_HOST_BACKUP_TIMER_PENDING") == "1"
+        self._tls_timer_pending = os.environ.get("SHOPSTACK_HOST_TLS_TIMER_PENDING") == "1"
         self._host_sync_kind = "ingress"
         self._exit_requested = False
         self._return_code = 0
@@ -151,6 +153,7 @@ class MenuApp:
                     ),
                     ("Exit", "leave the interactive menu", lambda: self._exit()),
                 ],
+                notice=self._host_pending_notice(),
             )
             if self._host_sync_pending:
                 self._finish_host_sync_prompt()
@@ -224,15 +227,50 @@ class MenuApp:
                 "Use lowercase letters, digits and single hyphens only; no dots or spaces."
             )
 
+    def _workspace_has_enabled_backup(self) -> bool:
+        try:
+            projects = load_configuration(self.root, load_secrets=False)
+        except ConfigurationError:
+            return True
+        return any(
+            item.config.settings.backup.enabled and item.config.settings.backup.destinations
+            for item in projects
+        )
+
+    def _mark_backup_config_changed(
+        self,
+        previous: ResolvedConfiguration,
+        updated: ResolvedConfiguration,
+    ) -> None:
+        was_enabled = previous.settings.backup.enabled
+        is_enabled = updated.settings.backup.enabled
+        if is_enabled and not was_enabled:
+            self._backup_timer_pending = True
+        elif was_enabled and not is_enabled and not self._workspace_has_enabled_backup():
+            self._backup_timer_pending = False
+
+    def _host_pending_notice(self) -> str | None:
+        if self._host_sync_pending or self._backup_timer_pending or self._tls_timer_pending:
+            return (
+                "Pending host changes: to take effect, you will be asked for your sudo "
+                "password when you exit the menu."
+            )
+        return None
+
     def _choose(
         self,
         title: str,
         options: list[tuple[str, str, Callable[[], object]]],
+        *,
+        notice: str | None = None,
     ) -> object | None:
         self._output("")
         self._output(title)
         for index, (label, description, _handler) in enumerate(options, start=1):
             self._output(f"  {index}. {label} ({description})")
+        if notice is not None:
+            self._output("")
+            self._output(notice)
         while True:
             raw = self._ask("Choose an option")
             try:
@@ -815,6 +853,7 @@ class MenuApp:
             "guided setup continues automatically."
         )
         self._save_wizard_state("after_tls", config)
+        self._tls_timer_pending = True
         self._resume_after_sync = True
         return True
 
@@ -870,6 +909,7 @@ class MenuApp:
                     return current
                 self._output("Enter 1, 2, 3 or 4.")
             if updated is not None:
+                self._mark_backup_config_changed(current, updated)
                 current = updated
 
     def _add_or_update_backup_destination(
@@ -1016,6 +1056,7 @@ class MenuApp:
                     "Backup configuration saved, but repository initialization failed. "
                     "Check destination credentials and run `shopstack backup init` later."
                 )
+                self._mark_backup_config_changed(config, updated)
                 return updated
             current = updated
             force_secrets = {
@@ -1266,6 +1307,7 @@ class MenuApp:
                 else:
                     failed.append(destination.name)
             if not failed:
+                self._mark_backup_config_changed(config, updated)
                 return updated
             self._output(
                 "Backup repository initialization failed. Check the SFTP/rclone destination "
@@ -1357,15 +1399,13 @@ class MenuApp:
             f"  TLS: {'enabled' if config.settings.tls.enabled else 'not enabled'}; "
             f"Backup: {'configured' if config.settings.backup.enabled else 'not configured'}"
         )
-        workspace = self._host_workspace_root or str(self.root)
-        framework = os.environ.get("SHOPSTACK_HOST_FRAMEWORK_ROOT")
-        scripts = f"{framework}/scripts" if framework else "<shopstack-repo>/scripts"
         if config.settings.tls.enabled:
-            self._output(
-                f"  Host TLS renewal timer: sudo {scripts}/install-tls-timer.sh {workspace}"
-            )
+            self._output("  Host TLS renewal timer: installed automatically by the host launcher")
         if config.settings.backup.enabled:
-            self._output(f"  Host backup timer: sudo {scripts}/install-backup-timer.sh {workspace}")
+            self._output("  Host backup timer: installed automatically by the host launcher")
+        notice = self._host_pending_notice()
+        if notice is not None:
+            self._output(f"  {notice}")
         self._output(
             "  Network: confirm DNS points at this host and TCP 80/443 are forwarded/allowed."
         )

@@ -185,13 +185,7 @@ Set the resulting value as `GOOGLE_DRIVE_CREDENTIALS` in `projects/<project-id>/
 
 The command tracks the last successful cron slot per project in the project state directory so repeated timer runs in the same window do not duplicate snapshots. With one configured destination the manifest is `backup-manifest.json`; with multiple destinations each destination has `backup-manifest-<destination>.json`.
 
-Install a host schedule that runs the check every five minutes:
-
-```sh
-sudo scripts/install-backup-timer.sh /path/to/deployment-repo
-```
-
-The script installs a systemd timer when systemd is available and otherwise writes `/etc/cron.d/shopstack-backup`. The timer runs as the deployment repository owner after the host has been bootstrapped, and invokes the command above with `SHOPSTACK_SKIP_BUILD=1` so scheduled runs reuse the pinned runtime image. `--force` runs all backup-enabled projects immediately regardless of their schedule; `--now` overrides the current time for testing.
+The host launcher installs and updates a host schedule that runs the check every five minutes automatically whenever any project in the deployment repository has backups enabled; no manual timer command is required. The underlying installer (`scripts/install-backup-timer.sh`) installs a systemd timer when systemd is available and otherwise writes `/etc/cron.d/shopstack-backup`. The timer runs as the deployment repository owner after the host has been bootstrapped, invokes the command above with `SHOPSTACK_SKIP_BUILD=1` so scheduled runs reuse the pinned runtime image, and is re-installed automatically if missing, disabled, inactive or pointing at a different deployment repository. `--force` runs all backup-enabled projects immediately regardless of their schedule; `--now` overrides the current time for testing.
 
 ## Manifest
 

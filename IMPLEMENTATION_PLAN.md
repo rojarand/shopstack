@@ -422,3 +422,21 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented; root cause reproduced against the running shop.
 - **Delivered:** Added `libwebp-dev` and GD `--with-webp` configuration to the PrestaShop artifact Dockerfile so PHP provides `imagecreatefromwebp` and WebP image handling required by PrestaShop 8.2 product image uploads. Updated application build documentation and artifact Dockerfile test assertions.
 - **Evidence:** Running shop logs showed `request.CRITICAL: Uncaught PHP Exception Symfony\\Component\\ErrorHandler\\Error\\UndefinedFunctionError: Attempted to call function "imagecreatefromwebp" from the global namespace. at /var/www/html/classes/ImageManager.php line 616` for every image upload attempt. `pytest`; `ruff check .`; `ruff format --check .`; `mypy`.
+
+## Automatic host backup and TLS timer installation
+
+- **Status:** Implemented.
+- **Delivered:** The host launcher now checks enabled project settings after successful CLI and guided-sync runs and automatically installs or updates the host backup timer when any project has backups enabled and the TLS renewal timer when any project has TLS enabled. It is idempotent and re-installs when the timer unit is missing, disabled, inactive or points at another deployment repository. The TLS timer installer now uses the framework launcher path via `SHOPSTACK_FRAMEWORK_ROOT` or its own script location and sets `SHOPSTACK_SKIP_BUILD=1`. The guided setup summary now reports that timers are installed automatically instead of printing manual sudo commands. Updated operations, TLS and backup documentation and added a launcher test.
+- **Evidence:** Launcher shell syntax check passed; added test verifying automatic backup timer installer invocation for a backup-enabled workspace. `pytest`; `ruff check .`; `ruff format --check .`; `mypy`.
+
+## Preflight sudo prompt before menu
+
+- **Status:** Implemented.
+- **Delivered:** The host launcher now explains why administrator access is needed and runs `sudo -v` once before opening the menu when sudo is not already authorized, before any host nginx synchronization or timer installation can fail after exit. Host nginx sync and timer installation reuse cached authorization and print explanatory context if a later password prompt is still necessary. Updated operations documentation and added a launcher test.
+- **Evidence:** Launcher shell syntax check passed; `pytest`; `ruff check .`; `ruff format --check .`; `mypy`.
+
+## Deferred sudo prompt with in-menu pending-change notice
+
+- **Status:** Implemented.
+- **Delivered:** Removed preflight sudo prompting before the menu. The launcher now passes host timer-pending flags into the menu and reads them after exit. The menu displays a notice below the main options only when host nginx or timer changes are pending: `Pending host changes: to take effect, you will be asked for your sudo password when you exit the menu.` Backup configuration changes that enable backups mark the host timer pending; TLS enabling marks the TLS timer pending; nginx apply/TLS/destroy continue to mark host synchronization pending. When nothing needs host application, no password notice is shown and the launcher does not prompt for sudo. The launcher still prints context before any sudo prompt that is actually required on exit.
+- **Evidence:** Updated launcher and menu tests for no preflight prompt, pending-notice display below menu options, backup transition marking and existing-destination changes not re-marking timer installation. `pytest` (284 passed); `ruff check .`; `ruff format --check .`; `mypy` (no issues, 116 files); `sh -n bin/shopstack` passed.

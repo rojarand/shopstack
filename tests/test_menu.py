@@ -37,6 +37,7 @@ def test_menu_exits_and_prints_parenthetical_descriptions(tmp_path: Path) -> Non
     assert "1. Set up a new shop (" in rendered
     assert "3. Inspect or check a shop (" in rendered
     assert "10. Exit (leave the interactive menu)" in rendered
+    assert "Pending host changes" not in rendered
 
 
 def test_menu_inspect_overview_delegates_to_inspect_command(tmp_path: Path) -> None:
@@ -1118,6 +1119,7 @@ def test_guided_backup_configuration_supports_sftp_and_google_drive(tmp_path: Pa
     secrets_text = secrets_path.read_text(encoding="utf-8")
     assert f"BACKUP_SFTP_PRIVATE_KEY={key}" in secrets_text
     assert f"GOOGLE_DRIVE_CREDENTIALS={rclone_config}" in secrets_text
+    assert app._backup_timer_pending is True
 
 
 def test_menu_backup_create_offers_all_configured_destinations(tmp_path: Path) -> None:
@@ -1250,6 +1252,7 @@ def test_configure_backup_can_add_google_without_reconfiguring_sftp(tmp_path: Pa
     rendered = "\n".join(output)
     assert "Current backup storage:" in rendered
     assert "Backup repository initialized for destination 'google-drive'." in rendered
+    assert app._backup_timer_pending is False
 
 
 def test_configure_backup_can_remove_one_of_two_destinations(tmp_path: Path) -> None:
@@ -1340,3 +1343,27 @@ def test_configure_backup_can_remove_last_destination_and_disable_scheduled_back
     assert calls == [["validate", str(tmp_path), "--project", "shop"]]
     rendered = "\n".join(output)
     assert "No destinations remain; periodic backups are disabled." in rendered
+
+
+def test_menu_shows_pending_host_changes_notice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SHOPSTACK_HOST_BACKUP_TIMER_PENDING", "1")
+    output: list[str] = []
+    app = MenuApp(
+        lambda _argv: 0,
+        root=tmp_path,
+        input_func=_scripted(["10"]),
+        output=output.append,
+        secret_input=lambda _prompt: "",
+    )
+
+    assert app.run() == 0
+    rendered = "\n".join(output)
+    assert "Pending host changes: to take effect, you will be asked for your sudo password" in (
+        rendered
+    )
+    assert rendered.index("Pending host changes") > rendered.index(
+        "10. Exit (leave the interactive menu)"
+    )

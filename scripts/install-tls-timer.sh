@@ -12,9 +12,13 @@ fi
 
 REPO_ROOT=${1:?usage: install-tls-timer.sh <repo-root>}
 REPO_ROOT=$(CDPATH= cd -- "$REPO_ROOT" && pwd)
-LAUNCHER="$REPO_ROOT/bin/shopstack"
+LAUNCHER_CLI=${SHOPSTACK_FRAMEWORK_ROOT:-}
+if [ -z "$LAUNCHER_CLI" ]; then
+    LAUNCHER_CLI=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+fi
+LAUNCHER="$LAUNCHER_CLI/bin/shopstack"
 if [ ! -x "$LAUNCHER" ]; then
-    echo "error: launcher not found or not executable: $LAUNCHER" >&2
+    echo "error: Shopstack launcher not found or not executable: $LAUNCHER" >&2
     exit 1
 fi
 
@@ -39,6 +43,7 @@ Type=oneshot
 User=$RUN_USER
 $DOCKER_GROUP_LINE
 WorkingDirectory=$REPO_ROOT
+Environment=SHOPSTACK_SKIP_BUILD=1
 ExecStart=$LAUNCHER tls renew --all
 EOF
     cat > /etc/systemd/system/shopstack-tls-renew.timer <<'EOF'
@@ -59,7 +64,7 @@ EOF
 else
     mkdir -p /var/log/shopstack
     cat > /etc/cron.d/shopstack-tls-renew <<EOF
-30 3 * * * $RUN_USER $LAUNCHER tls renew --all >>/var/log/shopstack/tls-renew.log 2>&1
+30 3 * * * $RUN_USER cd $REPO_ROOT && SHOPSTACK_SKIP_BUILD=1 $LAUNCHER tls renew --all >>/var/log/shopstack/tls-renew.log 2>&1
 EOF
     chmod 0644 /etc/cron.d/shopstack-tls-renew
     echo "installed cron entry: /etc/cron.d/shopstack-tls-renew (user: $RUN_USER)"
