@@ -1251,6 +1251,76 @@ def test_configure_backup_can_add_google_without_reconfiguring_sftp(tmp_path: Pa
     assert app._backup_timer_pending is False
 
 
+def test_configure_google_drive_prompts_when_credentials_lack_remote(tmp_path: Path) -> None:
+    from tests.test_backup import _sftp_backup_config
+
+    _sftp_backup_config(tmp_path)
+    old_remote_config = base64.b64encode(b"[rojarand-gdrive]\ntype = drive\n").decode("ascii")
+    new_remote_config = base64.b64encode(b"[andro-gdrive]\ntype = drive\n").decode("ascii")
+    project_path = tmp_path / "projects" / "shop" / "project.toml"
+    project_path.write_text(
+        project_path.read_text(encoding="utf-8")
+        + """
+[[secrets]]
+name = "GOOGLE_DRIVE_CREDENTIALS"
+purpose = "Google Drive rclone credentials"
+""",
+        encoding="utf-8",
+    )
+    secrets_path = tmp_path / "projects" / "shop" / "secrets.env"
+    secrets_path.write_text(
+        secrets_path.read_text(encoding="utf-8")
+        + f"GOOGLE_DRIVE_CREDENTIALS={old_remote_config}\n",
+        encoding="utf-8",
+    )
+    secrets_path.chmod(0o600)
+    config = load_configuration(tmp_path, project_id="shop")[0].config
+    calls: list[list[str]] = []
+    output: list[str] = []
+    secret_inputs = iter([old_remote_config, new_remote_config])
+
+    def runner(argv: Sequence[str]) -> int:
+        calls.append(list(argv))
+        return 0
+
+    inputs = iter(
+        [
+            "2",
+            "andro-gdrive",
+            "andro-gdrive",
+            "backups/project-data/shopstack-rojarand-sample",
+            "4",
+        ]
+    )
+    app = MenuApp(
+        runner,
+        root=tmp_path,
+        input_func=lambda _prompt: next(inputs),
+        output=output.append,
+        secret_input=lambda _prompt: next(secret_inputs),
+    )
+
+    updated = app._guided_configure_backup(config)
+
+    assert updated is not None
+    google = next(
+        destination
+        for destination in updated.settings.backup.destinations
+        if destination.type == "google-drive"
+    )
+    assert google.name == "andro-gdrive"
+    assert google.remote == "andro-gdrive"
+    assert google.path == "backups/project-data/shopstack-rojarand-sample"
+    assert [call[:1] for call in calls] == [["validate"], ["backup"]]
+    assert calls[1][-2:] == ["--destination", "andro-gdrive"]
+    rendered = "\n".join(output)
+    assert "does not contain rclone remote 'andro-gdrive'" in rendered
+    assert "configured remotes: rojarand-gdrive" in rendered
+    assert f"GOOGLE_DRIVE_CREDENTIALS={new_remote_config}" in secrets_path.read_text(
+        encoding="utf-8"
+    )
+
+
 def test_configure_backup_can_remove_one_of_two_destinations(tmp_path: Path) -> None:
     from tests.test_backup import _sftp_backup_config
 

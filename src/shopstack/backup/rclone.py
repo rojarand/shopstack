@@ -34,6 +34,19 @@ def decode_rclone_config(encoded: str) -> bytes:
     return decoded
 
 
+def rclone_config_remotes(encoded: str) -> list[str]:
+    """Return the configured rclone remote section names from the secret."""
+    content = decode_rclone_config(encoded).decode("utf-8")
+    remotes: list[str] = []
+    for line in content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            name = stripped[1:-1].strip()
+            if name and name not in remotes:
+                remotes.append(name)
+    return remotes
+
+
 @contextmanager
 def rclone_config_material(encoded: str) -> Iterator[Path]:
     """Write decoded rclone configuration to a temporary mode-0600 file."""

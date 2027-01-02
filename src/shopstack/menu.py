@@ -15,6 +15,7 @@ from shopstack.backup import (
     decode_sftp_private_key,
     destination_repository_url,
     project_backup_engine,
+    rclone_config_remotes,
 )
 from shopstack.cleanup import CleanupIdentity, known_cleanup_identities
 from shopstack.config import (
@@ -461,6 +462,7 @@ class MenuApp:
         purpose: str,
         *,
         current: str = "",
+        required_rclone_remote: str | None = None,
     ) -> str:
         if current:
             return current
@@ -498,6 +500,20 @@ class MenuApp:
                 except BackupError as exc:
                     self._output(f"error: {exc}")
                     continue
+                if required_rclone_remote is not None:
+                    remotes = rclone_config_remotes(value)
+                    if required_rclone_remote not in remotes:
+                        available = ", ".join(remotes) if remotes else "none"
+                        self._output(
+                            f"error: GOOGLE_DRIVE_CREDENTIALS does not contain rclone "
+                            f"remote '{required_rclone_remote}' "
+                            f"(configured remotes: {available})."
+                        )
+                        self._output(
+                            f"Enter a base64 rclone config containing a "
+                            f"[{required_rclone_remote}] section."
+                        )
+                        continue
             return value
 
     def _ensure_secrets(self, config: ResolvedConfiguration) -> bool:
@@ -731,6 +747,7 @@ class MenuApp:
         names: list[str],
         *,
         force: set[str] | None = None,
+        google_drive_remote: str | None = None,
     ) -> bool:
         project_dir = self.root / "projects" / config.project_id
         secrets_path = project_dir / "secrets.env"
@@ -742,16 +759,35 @@ class MenuApp:
             if "=" in line and not line.lstrip().startswith("#"):
                 existing[line.split("=", 1)[0].strip()] = index
         purposes = {secret.name: secret.purpose for secret in config.secrets}
-        forced = force or set()
+        forced = set(force or ())
         for name in names:
             current = ""
             if name in existing:
                 current = lines[existing[name]].split("=", 1)[1].strip()
             if current and name not in forced:
-                continue
+                if name == "GOOGLE_DRIVE_CREDENTIALS" and google_drive_remote is not None:
+                    try:
+                        remotes = rclone_config_remotes(current)
+                    except BackupError:
+                        remotes = []
+                    if google_drive_remote not in remotes:
+                        available = ", ".join(remotes) if remotes else "none"
+                        self._output(
+                            f"GOOGLE_DRIVE_CREDENTIALS does not contain rclone remote "
+                            f"'{google_drive_remote}' (configured remotes: {available})."
+                        )
+                        self._output(
+                            "Enter updated GOOGLE_DRIVE_CREDENTIALS for the configured remote."
+                        )
+                        current = ""
+                if current:
+                    continue
             value = self._prompt_secret_value(
                 name,
                 purposes.get(name, secret_purpose(name)),
+                required_rclone_remote=google_drive_remote
+                if name == "GOOGLE_DRIVE_CREDENTIALS"
+                else None,
             )
             new_line = f"{name}={value}"
             if name in existing:
@@ -1013,7 +1049,12 @@ class MenuApp:
             except ConfigurationError as exc:
                 self._output(f"error: {exc}")
                 return None
-            self._ensure_named_secrets(current, required_secrets, force=force_secrets)
+            self._ensure_named_secrets(
+                current,
+                required_secrets,
+                force=force_secrets,
+                google_drive_remote=remote if destination_type == "google-drive" else None,
+            )
             force_secrets = set()
             updated = self._project_config(current.project_id)
             if updated is None:
@@ -1183,6 +1224,7 @@ class MenuApp:
             )
             edits: list[BackupDestinationEdit] = []
             required_secrets_all: list[str] = []
+            google_drive_remote: str | None = None
             for destination_type in destination_types:
                 prev = previous.get(destination_type, {})
                 default_name = "remote-sftp" if destination_type == "sftp" else "google-drive"
@@ -1227,6 +1269,7 @@ class MenuApp:
                         default=prev.get("path", f"shopstack/{config.project_id}"),
                     )
                     required_secrets = ["RESTIC_PASSWORD", "GOOGLE_DRIVE_CREDENTIALS"]
+                    google_drive_remote = remote
                     previous[destination_type] = {
                         "name": name,
                         "remote": remote,
@@ -1271,6 +1314,7 @@ class MenuApp:
                 config,
                 required_secrets_all,
                 force=force_secrets,
+                google_drive_remote=google_drive_remote,
             )
             force_secrets = set()
             updated = self._project_config(config.project_id)

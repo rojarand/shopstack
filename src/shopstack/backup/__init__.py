@@ -18,7 +18,11 @@ from shopstack.backup.models import (
     SnapshotInfo,
     VolumeRestoreItem,
 )
-from shopstack.backup.rclone import decode_rclone_config, rclone_config_material
+from shopstack.backup.rclone import (
+    decode_rclone_config,
+    rclone_config_material,
+    rclone_config_remotes,
+)
 from shopstack.backup.recovery import (
     LiveRecoveryService,
     build_recovery_plan,
@@ -64,6 +68,7 @@ __all__ = [
     "materialize_sftp_private_key",
     "project_backup_engine",
     "rclone_config_material",
+    "rclone_config_remotes",
     "repository_url",
     "restic_password",
     "secret_value",

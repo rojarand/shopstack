@@ -465,3 +465,10 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** Removed backup manifest creation and loading entirely. `shopstack backup create` and scheduled backups now write only Restic snapshots containing deployment lock, configuration, state, provenance and live data; no `backup-manifest*.json` files are produced. `shopstack restore` has no `--manifest` option and verifies compatibility from the deployment lock restored from the selected snapshot. Removed `BackupManifest` model and manifest module, simplified restore plans/provenance, updated the menu, E2E script, specification, architecture, decisions, release policy and backup documentation.
 - **Evidence:** Updated backup, recovery, menu and multi-project tests to assert no manifest files are created and restore works from snapshot lock alone. `pytest` (290 passed); `ruff check .`; `ruff format --check .`; `mypy`.
+
+
+## Google Drive remote and credential validation in the menu
+
+- **Status:** Implemented.
+- **Delivered:** The backup configuration menu now checks that the rclone remote name selected for a Google Drive destination exists as a section in the project's `GOOGLE_DRIVE_CREDENTIALS` secret. Existing credentials that only contain a different remote are not reused silently; the menu explains which remotes are configured and prompts for updated credentials, rejecting entered values that still lack the selected remote section.
+- **Evidence:** Added menu test reproducing a destination configured as `andro-gdrive` while existing credentials contain only `[rojarand-gdrive]`, asserting credential re-prompt and update. `pytest`; `ruff check .`; `ruff format --check .`; `mypy`.

@@ -162,7 +162,7 @@ rclone listremotes
 rclone mkdir gdrive:shopstack/example-shop
 ```
 
-If `rclone listremotes` prints `gdrive:`, the rclone remote name is `gdrive`. Enter it in Shopstack without brackets, without a colon and without a path. The backup path is configured separately, for example `shopstack/example-shop`, and the resulting Restic repository URL is `rclone:gdrive:shopstack/example-shop`. If rclone does not accept `rclone mkdir`, confirm the Google account permission and that the target path is writable.
+If `rclone listremotes` prints `gdrive:`, the rclone remote name is `gdrive`. Enter it in Shopstack without brackets, without a colon and without a path. The backup path is configured separately, for example `shopstack/example-shop`, and the resulting Restic repository URL is `rclone:gdrive:shopstack/example-shop`. When a Google Drive destination is configured in the menu, Shopstack verifies that the selected remote name exists as a section in `GOOGLE_DRIVE_CREDENTIALS` and prompts to replace the secret when it does not, instead of reusing credentials for a differently named remote. If rclone does not accept `rclone mkdir`, confirm the Google account permission and that the target path is writable.
 
 For a headless server without a browser, run `rclone config` on a workstation with a browser, authorize Google Drive there, then copy the resulting `rclone.conf` to the host. Do not use a service-account JSON path that points to a host file, because Shopstack passes only the configuration content into the runtime container; prefer an OAuth rclone remote whose token is stored inside the config file.
 
