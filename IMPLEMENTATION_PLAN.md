@@ -472,3 +472,10 @@ Update each milestone with status, PR/commit references, test evidence, known li
 - **Status:** Implemented.
 - **Delivered:** The backup configuration menu now checks that the rclone remote name selected for a Google Drive destination exists as a section in the project's `GOOGLE_DRIVE_CREDENTIALS` secret. Existing credentials that only contain a different remote are not reused silently; the menu explains which remotes are configured and prompts for updated credentials, rejecting entered values that still lack the selected remote section.
 - **Evidence:** Added menu test reproducing a destination configured as `andro-gdrive` while existing credentials contain only `[rojarand-gdrive]`, asserting credential re-prompt and update. `pytest`; `ruff check .`; `ruff format --check .`; `mypy`.
+
+
+## Persistent PrestaShop administration data
+
+- **Status:** Implemented; root cause reproduced in the running shop and audited against PrestaShop administration write paths.
+- **Delivered:** Added persistent application named volumes for `/var/www/html/modules`, `/var/www/html/override`, `/var/www/html/themes`, `/var/www/html/translations`, `/var/www/html/mails` and `/var/www/html/config/themes`, made them writable by `www-data`, and included them in live backup and restore. Made the top-level `config` directory writable for PrestaShop requirements, linked the PrestaShop admin backup, import, export and autoupgrade backup directories, `/var/www/html/robots.txt` and `config/settings_custom.inc.php` to persistent state under `/var/www/html/var`. Restore of older snapshots without those volumes resets them to artifact image defaults instead of failing. Updated application, specification and architecture decision documentation.
+- **Evidence:** Reproduced the browser module import failure as `www-data`; audited PrestaShop write paths for module overrides, theme upload/import, language pack install, translation and email template editing, admin database backups, CSV imports, SQL exports and robots generation. Added render, entrypoint, recovery compatibility and live recovery tests. `pytest` (293 passed); `ruff check .`; `ruff format --check .`; `mypy`.

@@ -56,7 +56,9 @@
 
 - The PrestaShop artifact image MUST include the PHP extensions required by the application.
 - When an administrator password secret is declared, the application entrypoint MUST perform the initial PrestaShop CLI installation non-interactively and remove the installer directory afterward.
-- Application runtime data MUST be stored in persistent volumes so container replacement does not lose configuration, uploads, images or caches.
+- Application runtime data MUST be stored in persistent volumes so container replacement does not lose configuration, uploads, images, modules, overrides, themes, translations, email templates or caches.
+- Modules, overrides, themes, translations, email templates and other content installed or updated through application administration MUST be stored in persistent volumes or persistent state and included in live backups.
+- Administrative database backups, imports, exports and generated root metadata such as robots files MUST persist across container replacement.
 - The framework MUST provide deterministic configuration scaffolding for a new project without overwriting existing files.
 
 ## 6. Deployment workflow

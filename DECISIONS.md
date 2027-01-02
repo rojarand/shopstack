@@ -154,7 +154,7 @@ This file records durable decisions and their rationale. Superseded decisions sh
 
 **Status:** Accepted
 
-**Decision:** Back up a project's lock, state and configuration through Restic. Verify the repository before restore, require explicit confirmation for the destructive restore, and restore the exact recorded snapshot without re-resolving versions. The restore compatibility source is the deployment lock and configuration included inside the snapshot; this decision is superseded in part by ADR-025, which removes the separate backup manifest file.
+**Decision:** Back up a project's lock, state and configuration through Restic. Verify the repository before restore, require explicit confirmation for the destructive restore, and restore the exact recorded snapshot without re-resolving versions. The restore compatibility source is the deployment lock and configuration included inside the snapshot; this decision is superseded in part by ADR-026, which removes the separate backup manifest file.
 
 **Rationale:** Verification and explicit confirmation keep the destructive restore safe; exact versions remain auditable through the archived deployment lock, configuration, state and build provenance.
 
@@ -182,3 +182,19 @@ This file records durable decisions and their rationale. Superseded decisions sh
 **Decision:** Make the PrestaShop artifact a self-contained Apache/PHP runtime with required PHP extensions, an entrypoint that waits for the database and runs the non-interactive PrestaShop CLI installer when `ADMIN_PASSWORD` is declared, and named volumes for PrestaShop writable runtime data. Add `shopstack init` to scaffold organisation/project configuration, stage TLS certificates on issue/renew with a host-shared HTTP-01 webroot and a scheduled `tls renew --all` helper, reject deterministic loopback port collisions across projects, and extend backups to collect database dumps and persistent application volume archives from recorded live deployments.
 
 **Rationale:** These pieces close the gap between configuration/infrastructure provisioning and a usable shop. Keeping code immutable while moving writable runtime paths into named volumes preserves reproducible deployments; non-interactive first install makes a new shop reachable without manual browser steps; and live data collection makes backups actually restorable for shop state.
+
+## ADR-026 - No separate backup manifest
+
+**Status:** Accepted
+
+**Decision:** Do not write or require a separate per-snapshot backup manifest file. Restic snapshots contain the deployment lock, configuration, deployment state, build provenance and restored data. Restore verifies project identity and version compatibility from the deployment lock restored from the selected snapshot and refuses snapshots without a lock or with a mismatched lock.
+
+**Rationale:** Selecting a snapshot is sufficient for restore. Deriving compatibility from the snapshot itself avoids stale or missing manifest files, per-destination manifest bookkeeping and coupling to Git or local state directories. Audit metadata remains available through the archived lock, configuration, state and provenance.
+
+## ADR-027 - Persistent PrestaShop administration data
+
+**Status:** Accepted
+
+**Decision:** Mount `/var/www/html/modules`, `/var/www/html/override`, `/var/www/html/themes`, `/var/www/html/translations`, `/var/www/html/mails` and `/var/www/html/config/themes` as persistent application named volumes, include them in live backups and restore, and make them writable by `www-data` at container start. Link the PrestaShop admin backup, import and export directories and `/var/www/html/robots.txt` to persistent locations under `/var/www/html/var`. Built-in files from the immutable artifact populate new empty volumes; administrative module, override, theme, translation, email and configuration changes persist across container replacement and restore. When restoring a snapshot that predates a volume, reset that volume to the artifact image defaults instead of failing for a missing archive.
+
+**Rationale:** PrestaShop administration supports uploading and installing modules from the browser, which requires write access to the modules directory. Persisting that directory avoids losing installed modules on container replacement or backup restore while older snapshots remain restorable.

@@ -25,6 +25,12 @@ _APP_PERSISTENT_PATHS = {
     "img": "/var/www/html/img",
     "upload": "/var/www/html/upload",
     "download": "/var/www/html/download",
+    "modules": "/var/www/html/modules",
+    "override": "/var/www/html/override",
+    "themes": "/var/www/html/themes",
+    "translations": "/var/www/html/translations",
+    "mails": "/var/www/html/mails",
+    "config-themes": "/var/www/html/config/themes",
 }
 
 

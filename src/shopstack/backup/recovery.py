@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from collections.abc import Callable, Sequence
@@ -25,6 +26,7 @@ Runner = Callable[[Sequence[str], dict[str, str], InputSource], CompletedProcess
 _VOLUME_RESTORE_SCRIPT = (
     "find /restore -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; tar -xzf - -C /restore"
 )
+_VOLUME_CLEAR_SCRIPT = "find /restore -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +"
 
 
 def _subprocess_runner(
@@ -104,6 +106,32 @@ def _volume_mapping(mapping: str) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+def _snapshot_app_volume_targets(restored_target: Path, project: str) -> set[str] | None:
+    if "/" not in project:
+        return None
+    organisation_id, project_id = project.split("/", 1)
+    state_file = restored_target / ".shopstack-state" / organisation_id / project_id / "state.json"
+    if not state_file.is_file():
+        return None
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    services = data.get("services")
+    app = services.get("app") if isinstance(services, dict) else None
+    mappings = app.get("volumes") if isinstance(app, dict) else None
+    if not isinstance(mappings, list):
+        return None
+    targets: set[str] = set()
+    for mapping in mappings:
+        if not isinstance(mapping, str):
+            continue
+        parts = mapping.split(":", 2)
+        if len(parts) >= 2:
+            targets.add(parts[1])
+    return targets
+
+
 def build_recovery_plan(
     *,
     snapshot_id: str,
@@ -113,7 +141,8 @@ def build_recovery_plan(
     database_engine: str,
 ) -> RecoveryPlan:
     """Build a destructive plan to restore database and app volumes into a live stack."""
-    staging = _find_staging_dir(Path(restored_target))
+    restored_path = Path(restored_target)
+    staging = _find_staging_dir(restored_path)
     dump_name = "database.sql" if database_engine in {"mariadb", "mysql"} else "database.dump"
     dump = staging / dump_name
     if not dump.is_file():
@@ -123,11 +152,21 @@ def build_recovery_plan(
     if app_service is None:
         raise RestoreError("recorded deployment does not have an application service")
 
+    snapshot_targets = _snapshot_app_volume_targets(restored_path, project)
     volumes: list[VolumeRestoreItem] = []
     for mapping in app_service.volumes:
         volume_name, volume_target = _volume_mapping(mapping)
         archive = staging / archive_filename(volume_target)
         if not archive.is_file():
+            if snapshot_targets is not None and volume_target not in snapshot_targets:
+                volumes.append(
+                    VolumeRestoreItem(
+                        target=volume_target,
+                        volume=f"{state.compose_project_name}_{volume_name}",
+                        archive=None,
+                    )
+                )
+                continue
             raise RestoreError(
                 f"restored snapshot is missing archive for {volume_target}: {archive.name}"
             )
@@ -218,6 +257,23 @@ class LiveRecoveryService:
             action="cannot restore database",
         )
         for item in plan.volumes:
+            if item.archive is None:
+                self._run(
+                    [
+                        "docker",
+                        "run",
+                        "--rm",
+                        "-v",
+                        f"{item.volume}:/restore",
+                        "--entrypoint",
+                        "sh",
+                        self.app_image,
+                        "-c",
+                        _VOLUME_CLEAR_SCRIPT,
+                    ],
+                    action=f"cannot reset application volume {item.target}",
+                )
+                continue
             self._run(
                 [
                     "docker",

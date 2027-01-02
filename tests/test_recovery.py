@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shlex
 import subprocess
 from collections.abc import Sequence
@@ -90,7 +91,7 @@ def test_build_recovery_plan_maps_staging_and_volumes(tmp_path: Path) -> None:
         ),
         ("/var/www/html/var", "org-shop_shopstack-shop-app-var-data"),
     ]
-    assert all(Path(item.archive).is_file() for item in plan.volumes)
+    assert all(item.archive is not None and Path(item.archive).is_file() for item in plan.volumes)
 
 
 def test_build_recovery_plan_reports_missing_archive(tmp_path: Path) -> None:
@@ -360,3 +361,103 @@ def test_cli_restore_apply_requires_restored_lock(
     )
     captured = capsys.readouterr()
     assert "restored snapshot does not contain a deployment lock" in captured.err
+
+
+def test_build_recovery_plan_resets_modules_volume_missing_from_old_snapshot(
+    tmp_path: Path,
+) -> None:
+    restored = tmp_path / "restored"
+    staging = restored / ".shopstack-state" / "org" / "shop" / "backup" / "staging"
+    staging.mkdir(parents=True)
+    (staging / "database.sql").write_text("SQL\n", encoding="utf-8")
+    state_file = restored / ".shopstack-state" / "org" / "shop" / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "services": {
+                    "app": {
+                        "volumes": [
+                            "shopstack-shop-app-config-data:/var/www/html/app/config",
+                            "shopstack-shop-app-var-data:/var/www/html/var",
+                        ]
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    for target in ("/var/www/html/app/config", "/var/www/html/var"):
+        (staging / archive_filename(target)).write_text("ARCHIVE\n", encoding="utf-8")
+    original_state = _state(tmp_path)
+    state = original_state.model_copy(
+        update={
+            "services": {
+                "app": original_state.services["app"].model_copy(
+                    update={
+                        "volumes": [
+                            "shopstack-shop-app-config-data:/var/www/html/app/config",
+                            "shopstack-shop-app-var-data:/var/www/html/var",
+                            "shopstack-shop-app-modules-data:/var/www/html/modules",
+                            "shopstack-shop-app-override-data:/var/www/html/override",
+                        ]
+                    }
+                )
+            }
+        }
+    )
+
+    plan = build_recovery_plan(
+        snapshot_id="snap-1",
+        project="org/shop",
+        restored_target=restored,
+        state=state,
+        database_engine="mariadb",
+    )
+
+    for target, volume in (
+        ("/var/www/html/modules", "org-shop_shopstack-shop-app-modules-data"),
+        ("/var/www/html/override", "org-shop_shopstack-shop-app-override-data"),
+    ):
+        item = next(item for item in plan.volumes if item.target == target)
+        assert item.archive is None
+        assert item.volume == volume
+
+
+def test_live_recovery_service_resets_volume_without_archive(tmp_path: Path) -> None:
+    dump = tmp_path / "database.sql"
+    dump.write_text("SQL\n", encoding="utf-8")
+    plan = RecoveryPlan(
+        snapshot_id="snap-1",
+        project="org/shop",
+        database_engine="mariadb",
+        database_dump=str(dump),
+        volumes=[
+            VolumeRestoreItem(
+                target="/var/www/html/modules",
+                volume="org-shop_shopstack-shop-app-modules-data",
+                archive=None,
+            )
+        ],
+    )
+    calls: list[tuple[list[str], InputSource]] = []
+
+    def runner(
+        argv: Sequence[str],
+        _env: dict[str, str],
+        input_data: InputSource,
+    ) -> subprocess.CompletedProcess[bytes]:
+        calls.append((list(argv), input_data))
+        return subprocess.CompletedProcess(list(argv), 0, b"", b"")
+
+    service = LiveRecoveryService(
+        tmp_path / "compose.yaml",
+        "org-shop",
+        "shopstack-app-org-shop:8.2.0",
+        runner=runner,
+    )
+    service.apply(plan, approve=True)
+
+    assert calls[3][0][:3] == ["docker", "run", "--rm"]
+    assert "-i" not in calls[3][0]
+    assert "find /restore -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +" in calls[3][0]
+    assert calls[3][1] is None

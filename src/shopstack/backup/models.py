@@ -39,7 +39,7 @@ class VolumeRestoreItem(BaseModel):
 
     target: str
     volume: str
-    archive: str
+    archive: str | None = None
 
 
 class RecoveryPlan(BaseModel):

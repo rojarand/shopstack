@@ -148,10 +148,20 @@ def test_render_entrypoint_script_is_deterministic_and_complete() -> None:
     assert ".shopstack-installed" in first
     assert 'rm -rf "$APP_ROOT/install"' in first
     assert "chown -R www-data:www-data \\\n" in first
+    assert 'chown www-data:www-data "$APP_ROOT/config"' in first
     assert 'mkdir -p "$theme_dir/assets/cache"' in first
     assert '"$APP_ROOT/config/themes"' in first
     assert '"$APP_ROOT/config/themes" 2>/dev/null || true' in first
-    assert '"$APP_ROOT/download" "$APP_ROOT/app/config" "$APP_ROOT/config/themes"' in first
+    assert '"$APP_ROOT/modules" "$APP_ROOT/override"' in first
+    assert '"$APP_ROOT/themes" "$APP_ROOT/translations" "$APP_ROOT/mails"' in first
+    assert '"$APP_ROOT/config/themes"' in first
+    assert 'ln -s "$APP_ROOT/var/backups" "$ADMIN_DIR_TARGET/backups"' not in first
+    assert 'ln -s "$APP_ROOT/var/$admin_data_dir" "$admin_data_link"' in first
+    assert 'ln -s "$APP_ROOT/var/robots.txt" "$APP_ROOT/robots.txt"' in first
+    assert (
+        'ln -s "$APP_ROOT/var/settings_custom.inc.php" '
+        '"$APP_ROOT/config/settings_custom.inc.php"' in first
+    )
     assert "PS_ADMIN_PASSWORD must be between 8 and 72 characters" in first
     assert 'ADMIN_DIR_FILE="$APP_ROOT/var/.shopstack-admin-dir"' in first
     assert "random_bytes(8)" in first

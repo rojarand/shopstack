@@ -2088,7 +2088,8 @@ def _print_recovery_plan(plan: RecoveryPlan) -> None:
     print(f"  database: replace {plan.database_engine} data from {plan.database_dump}")
     print(f"  application volumes ({len(plan.volumes)}):")
     for item in plan.volumes:
-        print(f"    {item.target} <- {item.archive} (volume {item.volume})")
+        source = item.archive if item.archive is not None else "(reset to image defaults)"
+        print(f"    {item.target} <- {source} (volume {item.volume})")
     print("  application service: stopped during restore and started again")
     print(f"  destructive: {'yes' if plan.destructive else 'no'}")
 

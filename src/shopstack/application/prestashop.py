@@ -77,9 +77,12 @@ log() {
 }
 
 fix_ownership() {
+    chown www-data:www-data "$APP_ROOT/config" 2>/dev/null || true
     chown -R www-data:www-data \
         "$APP_ROOT/var" "$APP_ROOT/img" "$APP_ROOT/upload" \
         "$APP_ROOT/download" "$APP_ROOT/app/config" \
+        "$APP_ROOT/modules" "$APP_ROOT/override" \
+        "$APP_ROOT/themes" "$APP_ROOT/translations" "$APP_ROOT/mails" \
         "$APP_ROOT/config/themes" 2>/dev/null || true
     for theme_dir in "$APP_ROOT"/themes/*; do
         [ -d "$theme_dir" ] || continue
@@ -153,6 +156,29 @@ if [ ! -f "$ADMIN_DIR_FILE" ]; then
     log "persisted admin directory name"
 fi
 
+for admin_data_dir in backups import export; do
+    mkdir -p "$APP_ROOT/var/$admin_data_dir"
+    admin_data_link="$ADMIN_DIR_TARGET/$admin_data_dir"
+    if [ -d "$admin_data_link" ] && [ ! -L "$admin_data_link" ]; then
+        rm -rf "$admin_data_link"
+    fi
+    if [ ! -e "$admin_data_link" ]; then
+        ln -s "$APP_ROOT/var/$admin_data_dir" "$admin_data_link"
+    fi
+done
+if [ -d "$ADMIN_DIR_TARGET/autoupgrade/backup" ]; then
+    mkdir -p "$APP_ROOT/var/autoupgrade-backup"
+    rm -rf "$ADMIN_DIR_TARGET/autoupgrade/backup"
+    ln -s "$APP_ROOT/var/autoupgrade-backup" "$ADMIN_DIR_TARGET/autoupgrade/backup"
+fi
+if [ ! -e "$APP_ROOT/robots.txt" ] && [ ! -L "$APP_ROOT/robots.txt" ]; then
+    ln -s "$APP_ROOT/var/robots.txt" "$APP_ROOT/robots.txt"
+fi
+if [ ! -e "$APP_ROOT/config/settings_custom.inc.php" ] \
+    && [ ! -L "$APP_ROOT/config/settings_custom.inc.php" ]; then
+    ln -s "$APP_ROOT/var/settings_custom.inc.php" "$APP_ROOT/config/settings_custom.inc.php"
+fi
+
 if [ -n "${PS_ADMIN_PASSWORD:-}" ]; then
     admin_password_length=${#PS_ADMIN_PASSWORD}
     if [ "$admin_password_length" -lt 8 ] || [ "$admin_password_length" -gt 72 ]; then
@@ -162,7 +188,9 @@ if [ -n "${PS_ADMIN_PASSWORD:-}" ]; then
 fi
 
 mkdir -p "$APP_ROOT/var" "$APP_ROOT/var/logs" "$APP_ROOT/img" "$APP_ROOT/upload" \
-    "$APP_ROOT/download" "$APP_ROOT/app/config" "$APP_ROOT/config/themes"
+    "$APP_ROOT/download" "$APP_ROOT/app/config" "$APP_ROOT/modules" \
+    "$APP_ROOT/override" "$APP_ROOT/themes" "$APP_ROOT/translations" \
+    "$APP_ROOT/mails" "$APP_ROOT/config/themes"
 fix_ownership
 log "runtime directories prepared"
 

@@ -43,9 +43,15 @@ Writable PrestaShop runtime data is mounted on named volumes so replacing the ap
 - `/var/www/html/var` - cache, logs and installation marker;
 - `/var/www/html/img` - product and category images;
 - `/var/www/html/upload` - uploaded customer files;
-- `/var/www/html/download` - downloadable product files.
+- `/var/www/html/download` - downloadable product files;
+- `/var/www/html/modules` - modules installed or updated through PrestaShop administration;
+- `/var/www/html/override` - controller, class and module overrides installed by modules;
+- `/var/www/html/themes` - themes uploaded or imported through PrestaShop administration and theme language files;
+- `/var/www/html/translations` - language packs and translation files written through PrestaShop administration;
+- `/var/www/html/mails` - email templates generated or edited through PrestaShop administration;
+- `/var/www/html/config/themes` - saved theme configuration required by the theme manager.
 
-Application code remains in the immutable artifact image. Theme asset cache directories under each theme's `assets/cache` and the regenerable theme metadata directory `/var/www/html/config/themes` are created and made writable for `www-data` at container start and are treated as regenerable runtime cache. Customisation changes belong in the customisation repository and are applied at build time, not by editing files inside a running container.
+Built-in application code remains in the immutable artifact image. Administrative changes to modules, overrides, themes, translations, email templates and theme configuration are stored in persistent named volumes and included in live backups, so they survive container replacement and restore. The entrypoint makes the top-level `config` directory writable for PrestaShop requirements while keeping configuration code files unchanged, links the admin backup, import, export and autoupgrade backup directories to persistent subdirectories under `/var/www/html/var`, and links `/var/www/html/robots.txt` and `config/settings_custom.inc.php` to persistent storage so PrestaShop database backups, CSV imports, SQL exports, custom configuration and generated robots files survive container replacement. Maintained project customisations should still be captured in the customisation repository and applied at build time rather than edited directly in a running container.
 
 ```sh
 ./bin/shopstack build examples/config \

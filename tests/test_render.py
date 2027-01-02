@@ -57,6 +57,12 @@ def test_render_produces_database_application_and_cache_services(tmp_path: Path)
         "shopstack-shop-app-img-data:/var/www/html/img",
         "shopstack-shop-app-upload-data:/var/www/html/upload",
         "shopstack-shop-app-download-data:/var/www/html/download",
+        "shopstack-shop-app-modules-data:/var/www/html/modules",
+        "shopstack-shop-app-override-data:/var/www/html/override",
+        "shopstack-shop-app-themes-data:/var/www/html/themes",
+        "shopstack-shop-app-translations-data:/var/www/html/translations",
+        "shopstack-shop-app-mails-data:/var/www/html/mails",
+        "shopstack-shop-app-config-themes-data:/var/www/html/config/themes",
     ]
     assert stack.services["app"].stateful is True
     assert stack.ingress is not None
@@ -115,6 +121,12 @@ def test_compose_document_is_sorted_and_traceable(tmp_path: Path) -> None:
         "shopstack-shop-app-config-data": None,
         "shopstack-shop-app-download-data": None,
         "shopstack-shop-app-img-data": None,
+        "shopstack-shop-app-modules-data": None,
+        "shopstack-shop-app-override-data": None,
+        "shopstack-shop-app-themes-data": None,
+        "shopstack-shop-app-translations-data": None,
+        "shopstack-shop-app-mails-data": None,
+        "shopstack-shop-app-config-themes-data": None,
         "shopstack-shop-app-upload-data": None,
         "shopstack-shop-app-var-data": None,
         "shopstack-shop-cache-data": None,
